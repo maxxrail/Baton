@@ -152,6 +152,9 @@ def test_grounding_evidence_includes_the_procedures_steps(agent: Agent) -> None:
         ("I want to cancel my tyre order", False),  # "ty" inside a word doesn't count
         ("thanks, my zip is 98101", False),  # data for the agent, not a goodbye
         ("thank you! it's ava.thompson@example.com", False),
+        ("thanks, that's all for NW-10004", False),
+        ("Great, thanks! $75 before tax, that's all I needed to know.", True),
+        ("That's clear, thanks! 30 days and a $6.95 fee. That's all I needed.", True),
     ],
 )
 def test_is_closing(text: str, closing: bool) -> None:

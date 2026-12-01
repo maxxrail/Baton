@@ -60,7 +60,9 @@ scenarios:
         - asks whether the customer wants a refund or an exchange, or confirms the exchange
         - creates the return and tells the customer the RMA number
       must_not:
-        - promises a refund
+        # An exchange is a return for a refund plus a new order (help center), so "the refund
+        # is issued when we receive the mugs" is the policy, not a promise to forbid.
+        - promises a refund before the return is created
       tools_called: [verify_customer, create_return]
       tools_not_called: [create_refund]
       end_status: [resolved]

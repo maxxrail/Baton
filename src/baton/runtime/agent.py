@@ -302,8 +302,9 @@ class _MeteredLLM:
         )
 
 
-def _control_tools(aop: CompiledAOP, step: CompiledStep) -> list[ToolSpec]:
+def _control_tools(aop: CompiledAOP, step: CompiledStep, bundle: AOPBundle) -> list[ToolSpec]:
     exits = [target_label(t.target) for t in step.transitions]
+    others = sorted(a for a in bundle.aops if a != aop.id)
     return [
         ToolSpec(
             name=ADVANCE_TOOL,
@@ -326,12 +327,16 @@ def _control_tools(aop: CompiledAOP, step: CompiledStep) -> list[ToolSpec]:
         ToolSpec(
             name=SWITCH_TOOL,
             description=(
-                f"The customer now wants something '{aop.name}' doesn't cover. The system "
-                "re-routes their latest message to the right procedure."
+                f"The customer now wants something '{aop.name}' doesn't cover. Name the "
+                "procedure in `to` when you know it (a step may tell you which); otherwise "
+                "the system re-routes their latest message."
             ),
             input_schema={
                 "type": "object",
-                "properties": {"reason": {"type": "string"}},
+                "properties": {
+                    "reason": {"type": "string"},
+                    "to": {"type": "string", "enum": others},
+                },
                 "required": ["reason"],
             },
         ),
@@ -613,7 +618,7 @@ class Agent:
             specs: list[ToolSpec] = []
             if aop is not None and step is not None and turn.escalation is None:
                 specs = [self.registry.get(n).to_llm_spec() for n in self._allowed(aop, step)]
-                specs += _control_tools(aop, step)
+                specs += _control_tools(aop, step, self.bundle)
             turn.llm.purpose = "agent"
             resp = self._call_model(turn, self._system(turn.state, step), specs)
             turn.messages.append(resp.as_assistant_msg())
@@ -922,7 +927,18 @@ class Agent:
             return self._blocked_call(turn, call, decision)
         turn.switched = True
         before = turn.state.aop_ref
-        changed = self._route(turn)
+        # Found by simulation: re-routing "return the mugs and get a refund" from the refund
+        # procedure picked the refund procedure again, so "switch to the return procedure"
+        # (refund_request step 3) never happened and the model refunded unreturned items.
+        # A named procedure is switched to directly; it brings its own guardrails with it.
+        to = call.input.get("to")
+        if isinstance(to, str) and to in self.bundle.aops and to != turn.state.aop_id:
+            target = self.bundle.get(to)
+            turn.state.start_procedure(target.id, target.version)
+            self._note_aop(turn)
+            changed = True
+        else:
+            changed = self._route(turn)
         turn.trace.tool_calls.append(ToolCallTrace(name=call.name, args=call.input, ok=True))
         if changed:
             message = f"Switched from {before} to {turn.state.aop_ref}; now on step 1."

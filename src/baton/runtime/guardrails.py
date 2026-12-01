@@ -261,15 +261,19 @@ _CLOSING = re.compile(
     re.IGNORECASE,
 )
 CLOSING_MAX_WORDS = 25
+# Data the agent should act on: an email, an order number, a ZIP or phone (5+ digits in a
+# row). Numbers repeated back in a goodbye ("$75 before tax, that's all") don't count; a
+# simulation found treating every digit as data kept those conversations open.
+_DATA = re.compile(r"@|\b[A-Z]{2}-\d+|\d{5}", re.IGNORECASE)
 
 
 def is_closing(message: str) -> bool:
-    """A goodbye ("thanks, that's all"), not a new request: short, no question, no data (a
-    digit or an @ means an order number, ZIP or email the agent should use), and a closing
-    phrase. A goodbye resolves the conversation (see `Agent._respond`)."""
+    """A goodbye ("thanks, that's all"), not a new request: short, no question, no data (an
+    email, order number, ZIP or phone the agent should use), and a closing phrase. A goodbye
+    resolves the conversation (see `Agent._respond`)."""
     if "?" in message or len(message.split()) > CLOSING_MAX_WORDS:
         return False
-    if any(ch.isdigit() for ch in message) or "@" in message:
+    if _DATA.search(message):
         return False
     return bool(_CLOSING.search(message))
 
