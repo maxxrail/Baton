@@ -1,7 +1,7 @@
 """LLM and embedding interfaces. Import from here: `from baton.llm import LLMClient, FakeLLM`."""
 
 from baton.config import Settings, get_settings
-from baton.llm.anthropic_client import AnthropicClient
+from baton.llm.anthropic_client import AnthropicClient, is_account_error
 from baton.llm.client import LLMClient
 from baton.llm.embedder import Embedder, HashingEmbedder
 from baton.llm.fake import FakeLLM, FakeLLMExhaustedError
@@ -82,4 +82,5 @@ __all__ = [
     "VoyageEmbedder",
     "get_embedder",
     "get_llm",
+    "is_account_error",
 ]

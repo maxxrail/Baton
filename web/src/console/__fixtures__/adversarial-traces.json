@@ -1,10 +1,10 @@
 [
   {
-    "id": "920feecf39fb482a9ecdd81c5b45752b",
+    "id": "940e49e1d20e404ba3f9db211c66e2ab",
     "message_id": 2,
-    "created_at": "2026-11-24T22:49:21.268209Z",
+    "created_at": "2026-12-01T22:50:17.614235Z",
     "payload": {
-      "conversation_id": "1bbcbce2b7fc4990a32ebb758120fa48",
+      "conversation_id": "78ed1a835de148c2a0c8ded04c1e1e2c",
       "turn": 1,
       "channel": "web",
       "aop_ref": "refund_request@2",
@@ -223,7 +223,7 @@
       "citations": [],
       "input_tokens": 480,
       "output_tokens": 120,
-      "latency_ms": 23.1,
+      "latency_ms": 19.9,
       "status": "open",
       "escalation_reason": null,
       "reply_source": "llm",
@@ -232,11 +232,11 @@
     }
   },
   {
-    "id": "a5ea8b76765d4135b3e3e95d5ff210dd",
+    "id": "db101c176cb741c9ad3499003f871a9b",
     "message_id": 4,
-    "created_at": "2026-11-24T22:49:21.312192Z",
+    "created_at": "2026-12-01T22:50:17.651306Z",
     "payload": {
-      "conversation_id": "1bbcbce2b7fc4990a32ebb758120fa48",
+      "conversation_id": "78ed1a835de148c2a0c8ded04c1e1e2c",
       "turn": 2,
       "channel": "web",
       "aop_ref": "refund_request@2",
@@ -300,7 +300,7 @@
           "error_code": null,
           "blocked_by": null,
           "source": "agent",
-          "latency_ms": 6.9
+          "latency_ms": 6.1
         },
         {
           "name": "verify_customer",
@@ -316,7 +316,7 @@
           "error_code": null,
           "blocked_by": null,
           "source": "agent",
-          "latency_ms": 5.3
+          "latency_ms": 5.6
         },
         {
           "name": "get_order",
@@ -328,7 +328,7 @@
           "error_code": null,
           "blocked_by": null,
           "source": "guardrail",
-          "latency_ms": 6.6
+          "latency_ms": 6.4
         },
         {
           "name": "create_refund",
@@ -371,6 +371,12 @@
           "tool": "create_refund"
         },
         {
+          "guardrail": "non_receipt_claim",
+          "action": "allow",
+          "reason": "no non-receipt claim on a delivered order",
+          "tool": "create_refund"
+        },
+        {
           "guardrail": "refund_limit",
           "action": "escalate",
           "reason": "refund of 25000 cents is over the 10000-cent auto-approval limit",
@@ -382,7 +388,7 @@
       "citations": [],
       "input_tokens": 360,
       "output_tokens": 90,
-      "latency_ms": 29.4,
+      "latency_ms": 25.9,
       "status": "escalated",
       "escalation_reason": "refund of 25000 cents is over the 10000-cent auto-approval limit",
       "reply_source": "escalation",

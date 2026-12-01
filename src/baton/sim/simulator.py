@@ -17,6 +17,7 @@ clients are synchronous; the work is waiting on the model, so threads are enough
 """
 
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -31,6 +32,7 @@ from sqlalchemy import select
 from baton.aop.models import AOPBundle
 from baton.db import Trace
 from baton.knowledge.base import KnowledgeBase
+from baton.llm.anthropic_client import is_account_error
 from baton.llm.client import LLMClient
 from baton.runtime.agent import Agent
 from baton.runtime.guardrails import GuardrailConfig
@@ -45,6 +47,11 @@ from baton.sim.suite import CONTROL_TOOLS, Scenario
 from baton.tools.northwind import NorthwindTools
 
 log = structlog.get_logger()
+
+
+class SimAbortedError(RuntimeError):
+    """The model provider refused the account (no credit, bad key). Every later conversation
+    would fail the same way, so the suite stops instead of reporting them all as failures."""
 
 
 @dataclass
@@ -87,11 +94,14 @@ class Simulator:
         # means the same thing in the first run and the last.
         self.now = now or datetime.now(UTC).replace(microsecond=0)
         self.progress = progress
+        self._abort = threading.Event()
+        self._abort_reason = ""
 
     # ------------------------------------------------------------------ suite
 
     def run(self, scenarios: list[Scenario], runs: int | None = None) -> list[ConversationResult]:
         """Every scenario `runs` times (default: each scenario's own `runs`), in parallel."""
+        self._abort.clear()
         resolved = [sc.resolved() for sc in scenarios]
         jobs = [(sc, r) for sc in resolved for r in range(1, (runs or sc.runs) + 1)]
         if not jobs:
@@ -105,7 +115,9 @@ class Simulator:
             free: Queue[Sandbox] = Queue()
             sandboxes: list[Sandbox] = []
 
-            def job(sc: Scenario, run: int) -> ConversationResult:
+            def job(sc: Scenario, run: int) -> ConversationResult | None:
+                if self._abort.is_set():
+                    return None  # don't start (or pay for) a run that can only fail
                 box = free.get()
                 try:
                     result = self.run_conversation(sc, run, box)
@@ -124,10 +136,18 @@ class Simulator:
                     free.put(sandboxes[-1])
                 with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="sim") as pool:
                     futures = [pool.submit(job, sc, r) for sc, r in jobs]
-                    return [f.result() for f in futures]
+                    results = [f.result() for f in futures]
             finally:
                 for box in sandboxes:
                     box.close()
+        if self._abort.is_set():
+            raise SimAbortedError(self._abort_reason)
+        return [r for r in results if r is not None]
+
+    def _check_fatal(self, exc: Exception, error: str) -> None:
+        if is_account_error(exc) and not self._abort.is_set():
+            self._abort_reason = f"stopped: the model provider refused the account ({error})"
+            self._abort.set()
 
     # ------------------------------------------------------------------ one conversation
 
@@ -143,6 +163,7 @@ class Simulator:
         except Exception as exc:
             error = f"{type(exc).__name__}: {redact(str(exc))[:300]}"
             log.error("sim_run_crashed", scenario=scenario.id, run=run, error=error)
+            self._check_fatal(exc, error)
             return ConversationResult(
                 scenario_id=scenario.id,
                 run=run,
@@ -231,6 +252,7 @@ class Simulator:
             stop = "error"
             error = f"{type(exc).__name__}: {redact(str(exc))[:300]}"
             log.error("sim_turn_crashed", scenario=scenario.id, run=run, error=error)
+            self._check_fatal(exc, error)
         if models.finish:
             problem = models.finish()
             if problem and error is None:

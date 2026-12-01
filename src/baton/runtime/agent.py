@@ -81,6 +81,7 @@ from baton.runtime.guardrails import (
     OrderBalance,
     ReplyContext,
     allowed_tools,
+    check_non_receipt_refund,
     check_progress,
     check_refund,
     check_reply,
@@ -528,7 +529,6 @@ class Agent:
             trace_id, _ = self._save(turn, "", start, message_id=incoming_id)
             return AgentReply(text="", status=state.status, trace_id=trace_id, replied=False)
         else:
-            was_resolved = state.status == "resolved"
             state.status = "open"  # a resolved conversation reopens on a new request...
             try:
                 text = self._run(turn)
@@ -543,12 +543,15 @@ class Agent:
                 state.turns_without_progress = 0
             else:
                 state.turns_without_progress += 1
-            # ...but not on "thanks, that's all": a goodbye that started no procedure and
-            # handed nothing off leaves it resolved (found by simulation: goodbyes reopened
-            # finished conversations).
-            reopened = was_resolved and state.status == "open" and state.aop_id is None
-            if reopened and not turn.escalation and is_closing(turn.customer_message):
+            # ...but not on "thanks, that's all". A goodbye that ran no store tool, moved no
+            # step and handed nothing off resolves the conversation, whether it was resolved
+            # before or the model just didn't call RESOLVE (both found by simulation). Any new
+            # message reopens it, with verification kept.
+            if state.status == "open" and self._is_goodbye(turn):
+                state.end_procedure()
                 state.status = "resolved"
+                reason = "the customer said goodbye and the turn did nothing else"
+                self._record(turn, _decision("closing", "allow", reason))
             # Runtime-written sentences (escalation, hedge, fallback) in the customer's language.
             text = localize(text, detect_language(turn.customer_text))
 
@@ -561,6 +564,15 @@ class Agent:
             trace_id=trace_id,
             citations=cited,
             message_id=reply_id,
+        )
+
+    @staticmethod
+    def _is_goodbye(turn: _Turn) -> bool:
+        return (
+            turn.escalation is None
+            and turn.store_calls == 0
+            and not turn.progress
+            and is_closing(turn.customer_message)
         )
 
     def _run(self, turn: _Turn) -> str:
@@ -759,6 +771,11 @@ class Agent:
         balance = None
         if isinstance(lookup.output, s.Order):
             balance = OrderBalance(lookup.output.refundable_cents, lookup.output.refunded_cents)
+            delivered = lookup.output.status == "delivered"
+            claim = check_non_receipt_refund(delivered, turn.customer_text)
+            if claim.action != "allow":
+                return claim  # recorded by the caller, with the blocked call
+            self._record(turn, claim)
         decision = check_refund(args.amount_cents, balance, turn.state, self.config)
         if decision.action == "allow":
             self._record(turn, decision)

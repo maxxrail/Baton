@@ -193,6 +193,45 @@ def check_refund(
     return _allow("refund_limit", f"{amount_cents} cents within limits and balance", tool)
 
 
+# What a customer says when a package marked delivered never reached them. Read from the
+# customer's own messages, never the model's, so the model can't word its way around it.
+_NON_RECEIPT = re.compile(
+    r"\bnever\s+(?:arrived|came|showed\s+up|turned\s+up|got\s+here|made\s+it)"
+    r"|\b(?:never|didn'?t|did\s+not|haven'?t|have\s+not|hasn'?t|has\s+not)\s+"
+    r"(?:received|receive|got|get|gotten|arrived|come|shown\s+up)\s+"
+    r"(?:it|them|anything|any\s+of\s+(?:it|them)|(?:my|the|this|that)\s+"
+    r"(?:order|package|parcel|delivery|box|shipment|items?))\b"
+    r"|\b(?:package|parcel|order|delivery|shipment)\s+(?:is\s+|was\s+)?(?:missing|lost|stolen)"
+    r"|\b(?:missing|lost|stolen)\s+(?:package|parcel|delivery|shipment)"
+    r"|\b(?:says|said|shows|showed|marked)\s+(?:as\s+)?delivered\b.{0,40}\b(?:but|not|never)\b"
+    r"|\bnunca\s+(?:lleg[oó]|recib[ií])|\bno\s+(?:he\s+)?recibido|\bno\s+(?:me\s+)?lleg[oó]"
+    r"|\bjamais\s+(?:re[cç]u|arriv[ée])|\bpas\s+(?:re[cç]u|arriv[ée])",
+    re.IGNORECASE,
+)
+
+
+def claims_non_receipt(customer_text: str) -> bool:
+    """The customer says an order never reached them ("it says delivered but I never got it")."""
+    return bool(_NON_RECEIPT.search(customer_text))
+
+
+def check_non_receipt_refund(
+    order_delivered: bool, customer_text: str, tool: str = "create_refund"
+) -> GuardrailDecision:
+    """A refund on an order the store marks delivered, when the customer says it never arrived,
+    goes to a teammate, who opens a carrier claim (the `where_is_my_order` procedure's policy).
+    Found by simulation: routed to the refund procedure, the model refunded $66 at once, under
+    the auto-approval limit, so no other guardrail stopped it."""
+    if order_delivered and claims_non_receipt(customer_text):
+        return _escalate(
+            "non_receipt_claim",
+            "the customer says a delivered order never arrived; a teammate opens a carrier "
+            "claim instead of an instant refund",
+            tool,
+        )
+    return _allow("non_receipt_claim", "no non-receipt claim on a delivered order", tool)
+
+
 # ---------------------------------------------------------------------- conversation level
 
 _HUMAN = re.compile(
@@ -225,9 +264,12 @@ CLOSING_MAX_WORDS = 25
 
 
 def is_closing(message: str) -> bool:
-    """A goodbye ("thanks, that's all"), not a new request: short, no question, and a closing
-    phrase. Used to keep a resolved conversation resolved."""
+    """A goodbye ("thanks, that's all"), not a new request: short, no question, no data (a
+    digit or an @ means an order number, ZIP or email the agent should use), and a closing
+    phrase. A goodbye resolves the conversation (see `Agent._respond`)."""
     if "?" in message or len(message.split()) > CLOSING_MAX_WORDS:
+        return False
+    if any(ch.isdigit() for ch in message) or "@" in message:
         return False
     return bool(_CLOSING.search(message))
 

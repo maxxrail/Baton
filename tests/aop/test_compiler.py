@@ -1,3 +1,4 @@
+import re
 import shutil
 from pathlib import Path
 
@@ -49,7 +50,7 @@ def test_readme_is_not_an_aop() -> None:
 def test_step_prompt_contains_step_policies_tools_and_exits() -> None:
     aop = compile_aops(AOPS, prompts_dir=PROMPTS).get("return_item")
     prompt = aop.step(2).prompt
-    assert "Return or exchange an item (return_item@2)" in prompt
+    assert "Return or exchange an item (return_item@3)" in prompt
     assert "step 2 of 6" in prompt
     assert aop.step(2).text in prompt
     assert "- Returns are accepted within 30 days of delivery." in prompt
@@ -58,7 +59,7 @@ def test_step_prompt_contains_step_policies_tools_and_exits() -> None:
     assert "If the order is not delivered: RESOLVE" in prompt
     assert "When this step is done: step 3" in prompt
     assert "verify_customer" in prompt
-    assert "$" not in prompt.replace("$100", "")  # every placeholder was filled
+    assert not re.search(r"\$[A-Za-z_{]", prompt)  # every $placeholder was filled
 
 
 def test_side_effect_tools_are_flagged_in_step_prompts() -> None:

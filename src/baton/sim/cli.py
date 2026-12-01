@@ -31,6 +31,7 @@ from baton.sim.judge import Judge
 from baton.sim.metrics import markdown_table
 from baton.sim.results import ConversationResult, SimRun
 from baton.sim.runner import RunOptions, load_checked, load_run, run_suite
+from baton.sim.simulator import SimAbortedError
 from baton.sim.suite import CoverageRule, SuiteError, coverage
 from baton.tools.registry import default_registry
 
@@ -126,7 +127,7 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     print(f"running {options.suite} ({mode}, filter={args.filter}, runs={args.runs or 'per file'})")
     try:
         run, out = run_suite(settings, options, progress=_progress)
-    except (SuiteError, AgentUnavailableError, AOPCompileError) as exc:
+    except (SuiteError, AgentUnavailableError, AOPCompileError, SimAbortedError) as exc:
         return _fail(str(exc))
     t = run.totals
     print(
