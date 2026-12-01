@@ -19,6 +19,7 @@ if all k runs pass. What the simulations found and what changed: [docs/EVAL_REPO
 | Offline, scripted (CI, every push): the model misbehaves on purpose, the runtime must stop it | 8 | **8/8 pass^k** |
 | Live, real model, baseline (`claude-sonnet-5-5`, k=3) | 49 | 49.0% pass^k, 62.6% pass rate |
 | Live, after the fixes the simulations found, on the 37 scenarios that completed in both runs | 37 | **59.5% -> 89.2% pass^k**, 66.7% -> 95.5% pass rate |
+| Live, full run on the merged agent (the headline; gate 60% / 80%) | 49 | **71.4% pass^k**, 85.7% pass rate |
 | Judge vs. 45 human labels | 20 transcripts | 95.6% agreement (100% after a rubric fix tuned on the same set) |
 
 ```
