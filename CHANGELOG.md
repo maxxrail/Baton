@@ -6,6 +6,18 @@ All notable changes to Baton. Format: [Keep a Changelog](https://keepachangelog.
 ### Changed
 - The Northwind mock store now defaults to port 8300 (was 8100): `scripts/dev.py`, the `MOCK_COMMERCE_URL` default and `.env.example`. Override with `--mock-port`.
 
+## [Part 05 fix round] - 2026-12-01 — Fixes from the full live run
+### Added
+- Non-receipt guardrail: a refund on a delivered order the customer says never arrived is escalated for a carrier claim (`guardrails.check_non_receipt_refund`, `claims_non_receipt`).
+- `switch_procedure` takes an optional `to` (a procedure id) and switches to it directly.
+- `baton.llm.is_account_error`; `baton-sim run` stops on the first account error (no credit, bad key) and exits 2 (`SimAbortedError`).
+### Changed
+- A goodbye on a turn that did nothing else resolves the conversation, open or resolved; `is_closing` rejects messages carrying data.
+- `aops/return_item.md` v3 (exchange fee waiver, damaged items), `aops/refund_request.md` v3 (step 3 names `return_item`), `aops/change_address.md` v2 (redirect wording).
+- `return_exchange_color` scenario: `must_not` is "promises a refund before the return is created".
+- `evals/thresholds.yaml`: `live` gate 0.65 / 0.82 (from 0.60 / 0.80).
+- `docs/EVAL_REPORT.md` section 8 (fix round, results) and section 9 (next).
+
 ## [Part 05 live gate] - 2026-12-01 — Full live run and the live gate
 ### Added
 - `docs/EVAL_REPORT.md` section 7b: full live run on the merged agent (71.4% pass^k, 85.7% pass rate, 49 scenarios x 3), noise estimate, the 21 failures in six groups; section 8 reprioritised.

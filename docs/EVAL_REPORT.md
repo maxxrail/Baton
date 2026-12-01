@@ -217,18 +217,61 @@ its reasoning (`...I respond as Ava.</thinking>`) into a customer message and th
 after 2 turns. `persona.strip_reasoning` now drops anything before a closing `</thinking>`, both
 in what gets sent and in the persona's own history. This affects only the persona, not the agent.
 
-## 8. What I'd do next
+## 8. Fix round (from section 7b)
 
-In priority order, for the next fix round (one full run, about $18, to measure it):
-1. **C in code**: a refund whose reason is non-delivery of an order marked delivered is refused
-   by the runtime and routed to escalation (carrier claim), with a test that the model can't
-   talk past it. Add router cases for "says delivered, never got it".
-2. **A in code**: when the customer's message `is_closing`, the agent made no new request, and
-   nothing is pending, the runtime resolves the conversation after the reply. Also revert or
-   reword the final commit's `ESCALATE` sentence and measure which caused the drop.
-3. **B in the AOP**: `return_item` v3 asks whether the return is to reorder another size or
-   colour (the fee is waived; note "exchange" on the return), and handles damaged items under
-   $25 (no return needed). These are policies, so the procedure should state them.
-4. **E**: repeat the procedure's ESCALATE step text when escalating from step 2.
+**Changes** (commits `18f3760`, `c44c9e0`; tests in `tests/runtime/test_agent_adversarial.py` and
+`tests/runtime/test_simulation_findings.py`):
+
+| Group | Change | Where |
+|---|---|---|
+| C | **Non-receipt guardrail.** A refund on a delivered order is escalated for a carrier claim when the customer has said it never arrived. The claim is read from the customer's own messages (en/es/fr), so the model leaving it out of the refund reason changes nothing. Damaged-item refunds still go through. | `guardrails.check_non_receipt_refund`, `Agent._refund_guardrail` |
+| A | **A goodbye resolves.** A closing message (`is_closing`) on a turn that ran no store tool, moved no step and handed nothing off resolves the conversation and ends the procedure. This replaces the narrower "a goodbye keeps a resolved conversation resolved" rule. `is_closing` rejects messages carrying data (an email, an order number, 5+ digits), not every digit. | `Agent._respond`, `Agent._is_goodbye` |
+| B | `return_item` v3 knows the exchange fee waiver and damaged-item handling from the help center. | `aops/return_item.md` |
+| E | `change_address` v2 says the teammate can ask the carrier to redirect it, both at step 2 and on escalation. | `aops/change_address.md` |
+| new | **Switching to a named procedure.** `switch_procedure` takes an optional `to`. Re-routing "return the mugs and get a refund" from the refund procedure picked the refund procedure again, so `refund_request` step 3 ("switch to the return procedure") never worked, and the model refunded mugs that were never sent back. `refund_request` v3 names `return_item`. | `Agent._switch`, `aops/refund_request.md` |
+| harness | `baton-sim` stops on the first account error (no credit, bad key) and exits 2, instead of starting every remaining run. | `llm.is_account_error`, `Simulator` |
+| scenario | `return_exchange_color` now forbids "promises a refund before the return is created". The help center makes an exchange a return for a refund, so "the refund is issued when we receive the mugs" is the policy. | `evals/sims/return_item.yaml` |
+
+**Results.**
+
+| Run | Code | Scope | pass^k | Pass rate | Cost |
+|---|---|---|---:|---:|---:|
+| `sim-20261201-221311` (section 7b) | before | 49 x 3 | 71.4% | 85.7% | $18.09 |
+| `sim-20261201-225408` | `18f3760` (C, A, B, E) | 49 x 3 | **75.5%** (37/49) | **88.4%** (130/147) | $17.63 |
+| `sim-20261201-231742` | `c44c9e0` (+ named switch, goodbye digits) | the 23 `return_item`, `refund_request`, `general_question` scenarios | **19/23** (was 16/23 in both runs above) | **65/69** (was 58/69 in both) | $8.95 |
+
+The second full run's gain is within the noise. The targeted re-run is the clearer signal: the
+same 23 scenarios went from 16/23 to 19/23. The two runs before it both scored 16/23 on that
+subset, but one run of 23 scenarios is still one run.
+
+There is no full run of the final code. Swapping the targeted re-run into the second full run
+gives 40/49 (81.6%) pass^k and 137/147 (93.2%) pass rate. That's an estimate across two runs,
+not a measurement.
+
+**What the fixes did in the runs:**
+- The goodbye rule fired in about 70 conversations across 31 scenarios. The `cancel_shipped_order`
+  and `refund_status` goodbye failures went away. Then the digit rule broke 4 KB goodbyes
+  ("thanks! $75 before tax, that's all") until `c44c9e0` narrowed it.
+- The non-receipt guardrail allowed 11 ordinary refunds (no false positives) but **never had to
+  block one**: the agent escalated `wismo_delivered_not_received` correctly in all 6 runs since.
+  It is proven by its tests, not by these runs.
+- The named switch moved returns asked for as refunds into the return procedure; in the targeted
+  re-run, `return_spanish_speaker` created a return instead of an instant refund.
+
+**Gate.** `live` raised to `pass_k_min: 0.65`, `pass_rate_min: 0.82`: the second full run
+minus the noise, as before.
+
+## 9. What I'd do next
+
+1. **A refund on top of an open return** (`return_damaged_messy_typing`): after creating the
+   return, the agent switched back to refunds and issued $24 for the same mug. The store's
+   refundable-balance cap bounds it, but it's still paid twice. A code guardrail: a refund on an
+   order with an open return goes to a teammate.
+2. **Goodbye gaps**: read-only tools (a help-center search on "thanks!") shouldn't stop a
+   goodbye from resolving, and the 25-word limit is short for a chatty goodbye. Both seen once.
+3. The model narrated a step in English inside a Spanish reply ("Step 3 says to switch to
+   return_item."). Tool results could say not to mention steps or procedures.
+4. A full run of the final code, for a clean headline instead of the two-run estimate.
 5. A held-out calibration set: the judge rubric was tuned on the only labelled set.
-6. **D**: decide the policy (cancel or explain), then fix the scenario or the AOP to match.
+6. **D** (`return_not_delivered_yet`): decide the policy (cancel or explain), then fix the
+   scenario or the AOP to match.
