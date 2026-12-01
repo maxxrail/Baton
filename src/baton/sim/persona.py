@@ -21,6 +21,7 @@ from baton.sim.suite import Persona
 
 PERSONA_PROMPT = "persona"
 DONE = "[DONE]"
+THINKING_END = "</thinking>"
 OPENING_CUE = "(The chat window is open. Write your first message to the assistant.)"
 SILENT_CUE = "(The assistant hasn't replied: a human teammate will take over.)"
 
@@ -45,9 +46,20 @@ def render_system(prompt: Prompt, persona: Persona) -> str:
     )
 
 
+def strip_reasoning(raw: str) -> str:
+    """Drop reasoning the persona model sometimes leaks before its message.
+
+    Seen live: "...I respond as Ava.\n</thinking>\n\nSure, my email is ...". A real customer
+    would only send what follows the closing tag, so that is all we keep (and all we put back in
+    the persona's own history, so the leak doesn't teach it to keep doing it).
+    """
+    _, sep, after = raw.rpartition(THINKING_END)
+    return after if sep else raw
+
+
 def parse_line(raw: str) -> tuple[str, bool, str]:
-    """(message to send, done, closing words). Strips quotes a model sometimes adds."""
-    text = raw.strip().strip('"').strip()
+    """(message to send, done, closing words). Strips leaked reasoning and quotes."""
+    text = strip_reasoning(raw).strip().strip('"').strip()
     if DONE in text:
         closing = text.replace(DONE, "").strip()
         return "", True, closing
@@ -86,7 +98,8 @@ class PersonaPlayer:
         if not done and not text:
             # An empty message is no use to anyone; treat it as the customer leaving.
             done = True
-        self._messages.append(Msg(role="assistant", content=resp.text.strip() or DONE))
+        said = strip_reasoning(resp.text).strip()
+        self._messages.append(Msg(role="assistant", content=said or DONE))
         return PersonaLine(
             text=text, done=done, closing=closing, usage=usage_of(resp.model, resp.usage)
         )

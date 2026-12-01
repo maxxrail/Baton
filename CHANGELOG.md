@@ -6,6 +6,13 @@ All notable changes to Baton. Format: [Keep a Changelog](https://keepachangelog.
 ### Changed
 - The Northwind mock store now defaults to port 8300 (was 8100): `scripts/dev.py`, the `MOCK_COMMERCE_URL` default and `.env.example`. Override with `--mock-port`.
 
+## [Part 05 live gate] - 2026-12-01 — Full live run and the live gate
+### Added
+- `docs/EVAL_REPORT.md` section 7b: full live run on the merged agent (71.4% pass^k, 85.7% pass rate, 49 scenarios x 3), noise estimate, the 21 failures in six groups; section 8 reprioritised.
+- `persona.strip_reasoning`: leaked persona reasoning (`...</thinking>`) is neither sent to the agent nor kept in the persona's history.
+### Changed
+- `evals/thresholds.yaml`: `live` gate set from the measurement (`pass_k_min: 0.60`, `pass_rate_min: 0.80`), replacing the 0.80/0.90 placeholder.
+
 ## [Part 05 live eval] - 2026-11-24 — Live simulation results and the fixes they drove
 ### Added
 - `docs/EVAL_REPORT.md` with real numbers: judge agreement 95.6%, baseline pass^k 49.0%, 10 failure modes with root causes, two fix rounds, after 89.2% pass^k on the 37 complete scenarios.

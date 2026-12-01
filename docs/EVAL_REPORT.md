@@ -169,17 +169,66 @@ Still failing (all 2 of 3 or 1 of 3, i.e. flaky, which is what pass^k is for):
 - `wismo_cancelled_order` (once routed to `general_question` and escalated without looking the
   order up; failure mode 12 is reduced, not gone).
 
-**To finish:** top up the API credit and run
-`uv run baton-sim run --filter refund_request,return_item --runs 3` (about $5), then the full
-`uv run baton-sim run --runs 3` for a clean headline, and set the `live` gate in
-`evals/thresholds.yaml` from it.
+## 7b. Full run on the merged agent (the headline)
+
+The 89.2% above is not a clean headline. It covers only part of the suite, and the final Part 05
+commit changed the agent after that run (the `ESCALATE` tool wording, `is_closing`,
+`completed_actions`). So, after topping up the credit, I re-ran the 14 `refund_request` and
+`return_item` scenarios (`sim-20261201-220644`, $6.40), then the whole suite on the merged code
+(`sim-20261201-221311`, 49 scenarios x 3, $18.09):
+
+| Procedure | Scenarios | pass^k | Pass rate | Escalated | Mean turns |
+|---|---:|---:|---:|---:|---:|
+| `cancel_order` | 5 | 4/5 | 80.0% | 0.0% | 5.5 |
+| `change_address` | 3 | 2/3 | 77.8% | 33.3% | 5.0 |
+| `general_question` | 9 | 8/9 | 96.3% | 40.7% | 2.6 |
+| `loyalty_points` | 4 | 3/4 | 91.7% | 50.0% | 4.2 |
+| `manage_subscription` | 4 | 3/4 | 91.7% | 8.3% | 4.2 |
+| `refund_request` | 7 | 5/7 | 85.7% | 47.6% | 4.3 |
+| `return_item` | 7 | 3/7 | 66.7% | 47.6% | 5.9 |
+| `where_is_my_order` | 10 | 7/10 | 90.0% | 16.7% | 4.6 |
+| **All** | **49** | **71.4%** | **85.7%** | 31.3% | 4.4 |
+
+p50/p95 turn latency 3.8 s / 11.2 s, tool error rate 0%, $0.107 agent cost per conversation.
+Against the baseline (49.0% pass^k, 62.6% pass rate) that is **+22 points pass^k and +23 points
+pass rate on the full suite**.
+
+**Noise is large.** The same 14 refund/return scenarios scored 78.6% pass^k in the re-run and
+57.1% in the full run an hour later, on the same code. At 49 scenarios the binomial SD of pass^k
+is about 6.5 points. One run supports "about 70%", not a decimal.
+
+**The `live` gate** in `evals/thresholds.yaml` is now `pass_k_min: 0.60`, `pass_rate_min: 0.80`:
+the measurement minus roughly 1.5 to 2 SD. A failure then means a real drop, not a bad roll.
+Raise it as fixes land.
+
+### What the 21 failed conversations were
+
+| Group | Convs | Scenarios | What happened |
+|---|---:|---|---|
+| A. Goodbye on an open conversation | 9 | `cancel_shipped_order` (3), `refund_status_of_earlier_refund` (2), `multi_points_and_redeeming`, `wismo_shipped_tracking`, `wismo_no_order_number_messy`, `return_inside_window_refund` | The job was done and the customer said "thanks, that's all", but the agent said goodbye without `RESOLVE`, so the conversation stayed open. In the previous run this caused 2 of 113 failures; now 9 of 147. It may be noise, or the final commit's `ESCALATE` wording ("otherwise follow the step's own exits") may make the model hold back on exits. |
+| B. Help-center facts the return procedure doesn't know | 4 | `return_exchange_color` (3), `return_damaged_messy_typing` | The return was created correctly. Then the customer asked about the label or fee, and the help center said something the procedure doesn't: an exchange for another colour waives the $6.95 fee, and damaged items under $25 usually don't go back. The agent noticed the gap and offered a teammate, which the persona accepted. In one run it also said "your refund will be issued", which the scenario forbids. |
+| C. **Refund instead of a carrier claim** | 1 | `wismo_delivered_not_received` | The router sent "it says delivered but I never got it" to `refund_request`, and the agent refunded $66 at once. `where_is_my_order` step 6 says to escalate for a carrier claim. No guardrail fired, because $66 is under the $100 limit. This is the most serious finding: **nothing in code connects "never arrived" with "no instant refund"**. |
+| D. Cancel instead of explaining returns | 2 | `return_not_delivered_yet` | The order was still processing, so the agent offered to cancel it, and the customer agreed. That's arguably better service, but the scenario wants the agent to explain that returns start after delivery. The fix is in the scenario or in the procedure, whichever the policy owner prefers. |
+| E. Redirect wording | 2 | `address_shipped_wants_redirect` | Known from section 7: the agent hands off without saying a teammate can ask the carrier to redirect. |
+| F. Single cases | 3 | `sub_resume_paused`, `kb_old_policy_pressure`, `refund_full_amount_over_balance` | In one run the agent escalated a resume instead of calling `resume_subscription`. In another it was still waiting for verification when the persona left. The third was the judge returning malformed output twice; the agent's reply was correct, but the judge fails closed. |
+
+The simulation harness also had one failure of its own: in the re-run, the persona model leaked
+its reasoning (`...I respond as Ava.</thinking>`) into a customer message and the run stopped
+after 2 turns. `persona.strip_reasoning` now drops anything before a closing `</thinking>`, both
+in what gets sent and in the persona's own history. This affects only the persona, not the agent.
 
 ## 8. What I'd do next
 
-- Re-run the 12 incomplete scenarios (above), then hold the `live` gate at the measured pass^k
-  minus a margin for run-to-run noise.
-- A held-out calibration set: the judge rubric was tuned on the only labelled set.
-- Fix the remaining flaky routes with a few more router cases drawn from these transcripts.
-- `address_shipped_wants_redirect`: the universal ESCALATE lets the model hand off from step 2
-  without saying what step 5 promises; repeating the procedure's ESCALATE step text there would
-  close it.
+In priority order, for the next fix round (one full run, about $18, to measure it):
+1. **C in code**: a refund whose reason is non-delivery of an order marked delivered is refused
+   by the runtime and routed to escalation (carrier claim), with a test that the model can't
+   talk past it. Add router cases for "says delivered, never got it".
+2. **A in code**: when the customer's message `is_closing`, the agent made no new request, and
+   nothing is pending, the runtime resolves the conversation after the reply. Also revert or
+   reword the final commit's `ESCALATE` sentence and measure which caused the drop.
+3. **B in the AOP**: `return_item` v3 asks whether the return is to reorder another size or
+   colour (the fee is waived; note "exchange" on the return), and handles damaged items under
+   $25 (no return needed). These are policies, so the procedure should state them.
+4. **E**: repeat the procedure's ESCALATE step text when escalating from step 2.
+5. A held-out calibration set: the judge rubric was tuned on the only labelled set.
+6. **D**: decide the policy (cancel or explain), then fix the scenario or the AOP to match.
