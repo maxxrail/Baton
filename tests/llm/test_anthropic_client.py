@@ -255,3 +255,38 @@ def test_stream_yields_text_deltas_tool_starts_then_the_full_response() -> None:
     assert final.stop_reason == "tool_use"
     assert seen[0]["body"]["stream"] is True
     assert seen[0]["body"]["fallbacks"] == "default"
+
+
+def test_strict_is_sent_only_when_a_tool_asks_for_it() -> None:
+    from baton.llm.anthropic_client import _to_wire_tool
+    from baton.llm.types import ToolSpec
+
+    loose = ToolSpec(name="a", description="d", input_schema={"properties": {}})
+    assert "strict" not in _to_wire_tool(loose)
+    strict = loose.model_copy(update={"strict": True})
+    assert _to_wire_tool(strict)["strict"] is True
+
+
+def _walk(schema: object):  # type: ignore[no-untyped-def]
+    if isinstance(schema, dict):
+        yield schema
+        for value in schema.values():
+            yield from _walk(value)
+    elif isinstance(schema, list):
+        for value in schema:
+            yield from _walk(value)
+
+
+def test_watchtower_strict_schemas_follow_the_strict_rules() -> None:
+    """Strict mode needs additionalProperties false and every property required on every
+    object, and rejects numeric/length constraints."""
+    from baton.watchtower.rubric import RUBRIC_SPEC
+    from baton.watchtower.topics import NAMER_SPEC
+
+    for spec in (RUBRIC_SPEC, NAMER_SPEC):
+        assert spec.strict
+        for node in _walk(spec.input_schema):
+            assert not {"minimum", "maximum", "minLength", "maxLength", "multipleOf"} & set(node)
+            if node.get("type") == "object":
+                assert node["additionalProperties"] is False
+                assert sorted(node["required"]) == sorted(node["properties"])

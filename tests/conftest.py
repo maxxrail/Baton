@@ -51,6 +51,7 @@ def _offline(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BATON_LLM", "fake")
     # An empty env var beats a real key in .env (env vars take precedence over the dotenv file).
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    monkeypatch.setenv("WATCHTOWER_INTERVAL_S", "0")  # no background scoring thread
     get_settings.cache_clear()
 
 

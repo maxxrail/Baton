@@ -28,3 +28,6 @@ web/dist/
 Thumbs.db
 .vscode/*
 !.vscode/extensions.json
+
+# Watchtower exports quote production conversations: review them, then move into evals/sims/.
+evals/sims/generated/watchtower-flag-*.yaml

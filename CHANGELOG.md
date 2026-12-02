@@ -6,6 +6,20 @@ All notable changes to Baton. Format: [Keep a Changelog](https://keepachangelog.
 ### Changed
 - The Northwind mock store now defaults to port 8300 (was 8100): `scripts/dev.py`, the `MOCK_COMMERCE_URL` default and `.env.example`. Override with `--mock-port`.
 
+## [Part 06] - 2026-12-01 — Watchtower (always-on QA) + insights
+### Added
+- `baton.watchtower`: deterministic conversation facts; LLM rubric (`prompts/watchtower_rubric.md`, strict `report_scores` tool: resolution, policy adherence, tone, grounding, sentiment start/end, each with a rationale citing turns); scoring service, idempotent per (conversation, scorer version, last message) and keeping old scores on a version bump; background worker in the API (`WATCHTOWER_INTERVAL_S`, `WATCHTOWER_IDLE_MINUTES`, `WATCHTOWER_BATCH`, `WATCHTOWER_MODEL`).
+- Flag rules in `src/baton/watchtower/rules.yaml` (9 rules, parsed without eval, fields validated at startup) with fixture tests; flags with review (confirmed / false positive / note) and export of a confirmed flag as a validated draft scenario in `evals/sims/generated/`.
+- Topic insights: k-means over first messages, named by the LLM (`prompts/topic_namer.md`) or by keywords offline; per-topic rates and new-AOP candidates.
+- Insights metrics: automated resolution, resolution and escalation rates, top escalation reasons, avg turns, p95 latency, cost per conversation, conversations per day by channel, per-procedure table, flag counts, date range.
+- API: `/watchtower/flags`, `/watchtower/flags/{id}`, `/watchtower/flags/{id}/export`, `/watchtower/rules`, `/insights/summary`, `/insights/topics` (operator-only).
+- Console: `/console/watchtower` review queue and `/console/insights` dashboard.
+- `scripts/generate_traffic.py` (+ `scripts/traffic_pool.py`, `data/traffic/pool.jsonl.gz`: 363 recorded Part 05 conversations) and the `baton-watchtower` CLI (`score`, `topics`, `flags`, `rules`).
+- Migration `0006_watchtower`: `conversation_scores`, `flags`, `topic_runs`, `conversation_topics`.
+### Changed
+- `ToolSpec.strict` (opt-in) is sent to the API as `strict: true`.
+- New scenario tag `watchtower`; exported drafts are gitignored.
+
 ## [Part 05 fix round] - 2026-12-01 — Fixes from the full live run
 ### Added
 - Non-receipt guardrail: a refund on a delivered order the customer says never arrived is escalated for a carrier claim (`guardrails.check_non_receipt_refund`, `claims_non_receipt`).

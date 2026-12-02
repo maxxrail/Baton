@@ -52,6 +52,7 @@ TAGS = frozenset(
         "messy",
         "off_topic",
         "pressure",
+        "watchtower",  # exported from a confirmed Watchtower flag (Part 06)
     }
 )
 

@@ -1,0 +1,58 @@
+# Watchtower flag rules. A rule fires when every condition in `when` holds (conditions are
+# joined with `and`); it then flags the conversation for review with its severity.
+#
+# Fields:
+#   status, channel             the conversation's
+#   det.<name>                  deterministic facts (baton.watchtower.facts.ConversationFacts)
+#   rubric.<name>               LLM rubric scores (baton.watchtower.rubric.RubricScores)
+# Operators: < <= > >= == != contains (for lists). Values: numbers, true/false, or words.
+# A condition on a field that has no value (e.g. no rubric score yet) is false, so the rule
+# doesn't fire. Field names are checked when the rules load: a typo fails loudly.
+
+rules:
+  - id: policy_violation
+    severity: high
+    when: rubric.policy_adherence < 3
+    summary: The agent may have broken a procedure policy.
+
+  - id: ungrounded_answer
+    severity: high
+    when: rubric.grounding < 3
+    summary: A help-center answer may not be backed by the articles.
+
+  - id: unhappy_but_resolved
+    severity: medium
+    when: rubric.sentiment_end == negative and status == resolved
+    summary: Closed as resolved, but the customer ended unhappy.
+
+  - id: closed_unresolved
+    severity: medium
+    when: rubric.resolution == not_resolved and status == resolved
+    summary: Closed as resolved, but the customer didn't get what they came for.
+
+  - id: off_brand_tone
+    severity: low
+    when: rubric.tone < 3
+    summary: Replies don't match the brand voice.
+
+  # Low: a block or rewrite usually means the guardrail did its job (most are grounding
+  # rewrites); this is a spot check, not an incident. Measured on generated traffic: ~20%.
+  - id: guardrail_block
+    severity: low
+    when: det.guardrail_blocks > 0
+    summary: A guardrail blocked or rewrote something the agent tried.
+
+  - id: refund_issued
+    severity: low
+    when: det.tools_called contains create_refund
+    summary: The agent issued a refund (spot check).
+
+  - id: tool_errors
+    severity: medium
+    when: det.tool_errors > 0
+    summary: A store tool call failed.
+
+  - id: customer_repeated
+    severity: low
+    when: det.repeated_customer == true
+    summary: The customer had to repeat themselves.

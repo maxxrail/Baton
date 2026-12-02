@@ -125,11 +125,14 @@ class AnthropicClient:
 
 
 def _to_wire_tool(tool: ToolSpec) -> BetaToolParam:
-    return {
+    wire: BetaToolParam = {
         "name": tool.name,
         "description": tool.description,
         "input_schema": {"type": "object", **tool.input_schema},
     }
+    if tool.strict:
+        wire["strict"] = True
+    return wire
 
 
 def _to_wire_message(msg: Msg) -> BetaMessageParam:

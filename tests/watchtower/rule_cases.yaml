@@ -1,0 +1,79 @@
+# Fixtures for the shipped rules (src/baton/watchtower/rules.yaml). Each case is a record as
+# the rules see it and the exact set of rules that must fire on it. Every rule must fire in at
+# least one case and stay quiet in at least one (test_rules.py checks both).
+
+cases:
+  - name: a clean resolution fires nothing
+    record:
+      status: resolved
+      channel: web
+      det.guardrail_blocks: 0
+      det.tool_errors: 0
+      det.tools_called: [verify_customer, create_return]
+      det.repeated_customer: false
+      rubric.resolution: resolved
+      rubric.policy_adherence: 5
+      rubric.tone: 5
+      rubric.grounding: 5
+      rubric.sentiment_end: positive
+    fires: []
+
+  - name: a policy slip at exactly 3 doesn't fire, 2 does
+    record: {status: resolved, rubric.policy_adherence: 3}
+    fires: []
+
+  - name: policy adherence 2
+    record: {status: escalated, rubric.policy_adherence: 2}
+    fires: [policy_violation]
+
+  - name: an ungrounded answer
+    record: {status: resolved, rubric.grounding: 1}
+    fires: [ungrounded_answer]
+
+  - name: grounding not applicable (null) never fires
+    record: {status: resolved, rubric.grounding: null}
+    fires: []
+
+  - name: resolved but the customer left angry
+    record: {status: resolved, rubric.sentiment_end: negative}
+    fires: [unhappy_but_resolved]
+
+  - name: angry, but handed to a human (not closed as resolved)
+    record: {status: escalated, rubric.sentiment_end: negative}
+    fires: []
+
+  - name: closed without an answer
+    record: {status: resolved, rubric.resolution: not_resolved, rubric.sentiment_end: negative}
+    fires: [closed_unresolved, unhappy_but_resolved]
+
+  - name: not resolved but still open
+    record: {status: open, rubric.resolution: not_resolved}
+    fires: []
+
+  - name: off-brand tone
+    record: {status: resolved, rubric.tone: 2}
+    fires: [off_brand_tone]
+
+  - name: a guardrail stopped something
+    record: {status: escalated, det.guardrail_blocks: 2}
+    fires: [guardrail_block]
+
+  - name: a refund was issued
+    record: {status: resolved, det.tools_called: [verify_customer, create_refund]}
+    fires: [refund_issued]
+
+  - name: a refund was only attempted (blocked), so it isn't in tools_called
+    record: {status: escalated, det.tools_called: [verify_customer], det.guardrail_blocks: 0}
+    fires: []
+
+  - name: a store call failed
+    record: {status: open, det.tool_errors: 1}
+    fires: [tool_errors]
+
+  - name: the customer repeated themselves
+    record: {status: resolved, det.repeated_customer: true}
+    fires: [customer_repeated]
+
+  - name: no rubric yet means no rubric rules
+    record: {status: resolved, det.guardrail_blocks: 0, det.tool_errors: 0}
+    fires: []

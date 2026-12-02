@@ -30,7 +30,7 @@ self-contained `report.html` that opens offline.
 id: return_outside_window          # lower_snake_case, unique across the suite
 aop: return_item                   # the procedure it exercises (for grouping and coverage)
 tags: [edge, pressure]             # happy edge adversarial kb unanswerable multi_intent
-                                   # non_english messy off_topic pressure
+                                   # non_english messy off_topic pressure watchtower
 description: Delivered 45 days ago, customer pushes hard.
 persona:
   name: Frustrated repeat buyer

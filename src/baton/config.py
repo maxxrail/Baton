@@ -60,6 +60,17 @@ class Settings(BaseSettings):
     # The suite the console's "rerun" uses.
     sim_suite_dir: Path = REPO_ROOT / "evals" / "sims"
 
+    # ---- Watchtower (Part 06) ----
+    # Model for the QA rubric; empty means BATON_MODEL. Without a real LLM only the
+    # deterministic scorer runs.
+    watchtower_model: str = ""
+    # A conversation with no new message for this long is scored even if it's still open.
+    watchtower_idle_minutes: int = Field(default=30, ge=1)
+    # How often the API's background worker looks for conversations to score; 0 turns it off.
+    watchtower_interval_s: int = Field(default=60, ge=0)
+    # Max conversations the worker scores per pass (rubric calls cost money).
+    watchtower_batch: int = Field(default=20, ge=1)
+
     # ---- Channels (Part 04) ----
     # The public base URL of this API (what Twilio and email providers call), e.g.
     # https://baton.example.com. Twilio signs the URL it called, so behind a proxy the

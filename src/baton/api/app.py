@@ -1,4 +1,5 @@
-"""Baton's HTTP API: health, AOPs, conversations, web chat, channel webhooks and the console.
+"""Baton's HTTP API: health, AOPs, conversations, web chat, channel webhooks, the console and
+Watchtower.
 
 Run with `uv run uvicorn baton.api.app:app --port 8000`, or via `scripts/dev.py`.
 """
@@ -7,7 +8,8 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 
 import structlog
 from fastapi import FastAPI, Request, Response
@@ -16,7 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from baton import __version__
 from baton.aop.compiler import compile_aops
 from baton.aop.models import AOPBundle
-from baton.api import aops, channels, chat, console, conversations, sims
+from baton.api import aops, channels, chat, console, conversations, sims, watchtower
 from baton.api.logging import configure_logging
 from baton.channels.email import EmailSender, build_email_sender
 from baton.channels.events import EventHub
@@ -25,6 +27,9 @@ from baton.channels.sms import SmsSender, build_sms_sender
 from baton.config import Settings, get_settings
 from baton.runtime.agent import Agent
 from baton.runtime.factory import build_agent, session_factory_for
+from baton.watchtower.factory import build_watchtower
+from baton.watchtower.rules import load_rules
+from baton.watchtower.service import Watchtower, Worker
 
 REQUEST_ID_HEADER = "X-Request-ID"
 _SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -56,10 +61,29 @@ def create_app(
     """
     settings = settings or get_settings()
     configure_logging(settings.log_level)
-    app = FastAPI(title="Baton", version=__version__)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # Watchtower scores finished conversations in the background (WATCHTOWER_INTERVAL_S;
+        # 0 turns it off, as tests do). Built on first use, like the agent.
+        worker = None
+        if settings.watchtower_interval_s > 0:
+            worker = Worker(
+                app.state.get_watchtower, settings.watchtower_interval_s, settings.watchtower_batch
+            )
+            worker.start()
+        try:
+            yield
+        finally:
+            if worker is not None:
+                worker.stop()
+
+    app = FastAPI(title="Baton", version=__version__, lifespan=lifespan)
     app.state.settings = settings
     bundle = aop_bundle or compile_aops(settings.aops_dir, prompts_dir=settings.prompts_dir)
     app.state.aop_bundle = bundle
+    # Like the AOPs: a broken rules.yaml stops startup with the error, not a later worker pass.
+    rules = load_rules()
     app.include_router(aops.router)
     app.include_router(conversations.router)
     app.include_router(chat.router)
@@ -67,6 +91,8 @@ def create_app(
     app.include_router(console.router)
     app.include_router(console.socket_router)
     app.include_router(sims.router)
+    app.include_router(watchtower.router)
+    app.include_router(watchtower.insights_router)
     sims.install(app.state)
 
     lock = threading.Lock()
@@ -118,6 +144,17 @@ def create_app(
         return built
 
     app.state.get_service = get_service
+
+    def get_watchtower() -> Watchtower | None:
+        """Built on first use. If building fails, the worker logs it and tries next pass."""
+        sessions = get_session_factory()  # before taking the (non-reentrant) lock
+        with lock:
+            if "watchtower" not in lazy:
+                lazy["watchtower"] = build_watchtower(settings, sessions, bundle, rules=rules)
+            built = lazy["watchtower"]
+        return built if isinstance(built, Watchtower) else None
+
+    app.state.get_watchtower = get_watchtower
 
     @app.middleware("http")
     async def request_context(
