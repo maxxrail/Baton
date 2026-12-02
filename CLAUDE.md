@@ -100,5 +100,8 @@ uv run baton-chat --trace       # terminal chat with the agent (needs ANTHROPIC_
 uv run baton-sim validate       # simulation suites + coverage mix
 uv run baton-sim run --suite evals/sims/ci --scripted --gate   # offline sims (CI gate)
 uv run baton-sim run --runs 3   # live sims (needs ANTHROPIC_API_KEY); compare / table / calibrate
+uv run python -m scripts.generate_traffic --n 200   # demo traffic for Watchtower/Insights (offline)
+uv run baton-watchtower score    # score finished conversations (rubric needs ANTHROPIC_API_KEY)
+uv run baton-watchtower topics   # cluster + name topics; also: flags, rules
 cd web && npm install && npm run dev
 ```

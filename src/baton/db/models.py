@@ -228,3 +228,113 @@ class SmsOptOut(Base):
 
     phone: Mapped[str] = mapped_column(String(32), primary_key=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+# ---------------------------------------------------------------- Watchtower (Part 06)
+
+
+class FlagStatus(enum.StrEnum):
+    OPEN = "open"
+    CONFIRMED = "confirmed"
+    FALSE_POSITIVE = "false_positive"
+
+
+class FlagSeverity(enum.StrEnum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+
+class ConversationScore(Base):
+    """One scorer's result for one conversation, as of one message.
+
+    Scoring is idempotent: the unique key is (conversation, scorer, scorer version, last
+    message scored). Scoring the same conversation again with the same scorer version is a
+    no-op; a new prompt version (or new messages) adds a row and keeps the old ones, so scores
+    from before and after a prompt change can be compared.
+    """
+
+    __tablename__ = "conversation_scores"
+    __table_args__ = (
+        UniqueConstraint(
+            "conversation_id",
+            "scorer",
+            "scorer_version",
+            "through_message_id",
+            name="uq_conversation_scores_version",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    scorer: Mapped[str] = mapped_column(String(32))  # "deterministic" | "rubric"
+    scorer_version: Mapped[str] = mapped_column(String(120))
+    through_message_id: Mapped[int] = mapped_column(Integer)
+    result: Mapped[dict[str, object]] = mapped_column(JSON, default=dict)
+    # Set when the scorer couldn't produce a result (e.g. malformed model output). The row
+    # still counts as "scored" so a broken conversation isn't retried forever.
+    error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class Flag(Base):
+    """A Watchtower rule that fired on a conversation, and its review.
+
+    One flag per (conversation, rule): re-scoring re-evaluates the rule but never duplicates
+    the flag or loses its review.
+    """
+
+    __tablename__ = "flags"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "rule_id", name="uq_flags_rule"),
+        CheckConstraint(_in_check("status", FlagStatus), name="ck_flags_status"),
+        CheckConstraint(_in_check("severity", FlagSeverity), name="ck_flags_severity"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    rule_id: Mapped[str] = mapped_column(String(64), index=True)
+    severity: Mapped[str] = mapped_column(String(16))
+    summary: Mapped[str] = mapped_column(String(500))
+    # The field values that made the rule fire, e.g. {"rubric.policy_adherence": 2}.
+    evidence: Mapped[dict[str, object]] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(16), default=FlagStatus.OPEN.value, index=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    exported_to: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
+
+
+class TopicRun(Base):
+    """One clustering of first customer messages (see baton.watchtower.topics).
+
+    `clusters` is a list of {cluster, label, named_by, keywords, size, examples}; which
+    conversation went where is in `conversation_topics`.
+    """
+
+    __tablename__ = "topic_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    params: Mapped[dict[str, object]] = mapped_column(JSON, default=dict)
+    clusters: Mapped[list[dict[str, object]]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class ConversationTopic(Base):
+    __tablename__ = "conversation_topics"
+    __table_args__ = (
+        UniqueConstraint("run_id", "conversation_id", name="uq_conversation_topics_run"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("topic_runs.id", ondelete="CASCADE"), index=True)
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    cluster: Mapped[int] = mapped_column(Integer)

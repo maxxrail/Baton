@@ -8,7 +8,7 @@ const api = process.env.BATON_API_URL ?? "http://localhost:8000";
 
 // Everything the browser asks the API for goes through Vite's proxy, so the widget, the
 // console and the API share one origin (cookies and WebSockets just work, no CORS).
-const proxied = ["/conversations", "/aops", "/ops", "/channels", "/healthz"];
+const proxied = ["/conversations", "/aops", "/ops", "/channels", "/watchtower", "/insights", "/healthz"];
 
 export default defineConfig({
   plugins: [react()],

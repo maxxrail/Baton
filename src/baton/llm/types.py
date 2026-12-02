@@ -67,6 +67,10 @@ class ToolSpec(BaseModel):
     name: str
     description: str
     input_schema: JsonDict
+    # Ask the API to guarantee the input matches `input_schema` (structured outputs). The
+    # schema must then set `additionalProperties: false` and list every property in
+    # `required` on every object, and avoid numeric/length constraints (validate those in code).
+    strict: bool = False
 
 
 class ToolCall(BaseModel):

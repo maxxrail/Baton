@@ -35,6 +35,23 @@ summary, per-scenario drill-down, full transcripts with the agent's tool calls, 
 rationales and every turn's trace. The console's **Simulations** tab lists runs, opens reports
 and reruns a scenario. Format and fixtures: [`evals/sims/README.md`](evals/sims/README.md).
 
+## Watchtower: QA on every conversation
+
+Once the agent is live, Watchtower scores every conversation when it resolves or goes quiet:
+facts from the traces (guardrail blocks, tool errors, repeats, time to resolution, cost) and an
+LLM rubric (resolution, policy adherence, tone, grounding, sentiment), each score with a
+rationale citing turns. Rules in [`rules.yaml`](src/baton/watchtower/rules.yaml) raise flags
+for review; a confirmed issue exports as a simulation scenario, so production problems become
+regression tests. The **Insights** page shows automated resolution, escalation reasons, cost,
+and the topics customers contact you about, with topics no procedure covers marked as
+candidates for a new AOP.
+
+```
+uv run python -m scripts.generate_traffic --n 200   # 200 replayed conversations, offline
+uv run python -m scripts.dev                       # then /console/insights and /console/watchtower
+uv run baton-watchtower score                      # rubric scoring (ANTHROPIC_API_KEY)
+```
+
 ## Quickstart
 
 Needs [uv](https://docs.astral.sh/uv/) and, for the web app, Node 20+. Works on Windows, macOS
@@ -133,6 +150,8 @@ cd web && npm test && npm run build
 | Northwind mock store | `src/mock_commerce/` | Customers, orders, returns, refunds, subscriptions, loyalty. Rules enforced server-side. See its [README](src/mock_commerce/README.md) |
 | Seed data | `data/seed/` | Deterministic, with deliberate tricky cases (expired return window, partial refund, shared phone) |
 | Simulations | `src/baton/sim/`, `evals/sims/`, `prompts/{persona,judge,generate}.md` | Persona-driven conversations against the real runtime, per-worker store reset to the seed, code-graded outcome checks, LLM judge (calibration set of 20 labelled transcripts), pass^k and cost metrics, offline HTML report, `compare` for regressions, LLM-drafted scenarios for review, `baton-sim` CLI, console page |
+| Watchtower | `src/baton/watchtower/`, `prompts/{watchtower_rubric,topic_namer}.md` | Scores every finished conversation: deterministic facts (guardrail blocks, tool errors, repeats, time to resolution, cost) and an LLM rubric (resolution, policy adherence, tone, grounding, sentiment, each with a rationale citing turns). Flag rules in `rules.yaml`, a review queue, and export of a confirmed issue as a simulation scenario. Topic clustering with new-AOP candidates. Background worker + `baton-watchtower` CLI |
+| Insights | `src/baton/watchtower/insights.py`, `web/src/console/Insights.tsx` | Automated resolution rate, escalation rate and reasons, turns, p95 latency, cost per conversation, conversations per day by channel, per-procedure and per-topic tables, date range. `scripts/generate_traffic.py` fills it with replayed real simulated conversations, offline |
 | CI | `.github/workflows/ci.yml`, `sims-live.yml` | ruff, mypy, pytest on Ubuntu and Windows, the offline simulation gate, Vitest + web build, gitleaks; a manual workflow runs the live suite with a repo secret |
 
 Configuration is all environment variables. See [`.env.example`](.env.example). `BATON_LLM`
@@ -148,8 +167,8 @@ picks `anthropic` or `fake`. It defaults to `anthropic` when `ANTHROPIC_API_KEY`
 | 02 | Agent runtime + guardrails | done |
 | 03 | Knowledge base (RAG) | done |
 | 04 | Channels + human handoff | done |
-| 05 | Simulations + eval harness | done (12 scenarios to re-run, see EVAL_REPORT) |
-| 06 | Watchtower + insights | |
+| 05 | Simulations + eval harness | done |
+| 06 | Watchtower + insights | done |
 | 07 | Ship it | |
 | 08 | *(stretch)* Voice + experiments | |
 

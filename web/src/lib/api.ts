@@ -285,3 +285,122 @@ export interface RerunState {
   run_id: string | null;
   error: string | null;
 }
+
+// ---------------------------------------------------------------- watchtower + insights (Part 06)
+
+export type FlagStatus = "open" | "confirmed" | "false_positive";
+export type Severity = "low" | "medium" | "high";
+
+export interface FlagItem {
+  id: number;
+  conversation_id: string;
+  rule_id: string;
+  severity: Severity;
+  summary: string;
+  evidence: Record<string, unknown>;
+  status: FlagStatus;
+  note: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  exported_to: string | null;
+  created_at: string;
+  channel: Channel;
+  conversation_status: Status;
+  preview: string | null;
+}
+
+export interface ScoreOut {
+  scorer: "deterministic" | "rubric";
+  scorer_version: string;
+  through_message_id: number;
+  result: Record<string, unknown>;
+  error: string | null;
+  created_at: string;
+}
+
+export interface FlagDetail extends FlagItem {
+  scores: ScoreOut[];
+  other_flags: FlagItem[];
+}
+
+export interface ExportOut {
+  path: string;
+  scenario_id: string;
+  yaml: string;
+}
+
+export interface RubricReason {
+  rationale: string;
+  turns: number[];
+}
+
+export interface InsightsTotals {
+  conversations: number;
+  automated_resolution_rate: number;
+  resolution_rate: number;
+  escalation_rate: number;
+  avg_turns: number;
+  p95_latency_ms: number;
+  cost_per_conversation_usd: number;
+  total_cost_usd: number;
+}
+
+export interface DayCount {
+  date: string;
+  total: number;
+  by_channel: Record<string, number>;
+}
+
+export interface Count {
+  reason: string;
+  count: number;
+}
+
+export interface AopRow {
+  aop: string;
+  conversations: number;
+  automated_resolution_rate: number;
+  resolution_rate: number;
+  escalation_rate: number;
+  avg_turns: number;
+  flags: number;
+}
+
+export interface InsightsSummary {
+  range: { start: string; end: string };
+  totals: InsightsTotals;
+  by_day: DayCount[];
+  escalation_reasons: Count[];
+  per_aop: AopRow[];
+  flags: {
+    total: number;
+    open: number;
+    confirmed: number;
+    false_positive: number;
+    by_rule: { rule_id: string; severity: Severity; count: number; open: number }[];
+  };
+}
+
+export interface Topic {
+  cluster: number;
+  label: string;
+  description: string;
+  named_by: string;
+  keywords: string[];
+  examples: string[];
+  conversations: number;
+  resolution_rate: number;
+  escalation_rate: number;
+  automated_resolution_rate: number;
+  top_aops: Count[];
+  unrouted_share: number;
+  new_aop_candidate: boolean;
+}
+
+export interface Topics {
+  range: { start: string; end: string };
+  run_id: number | null;
+  run_created_at: string | null;
+  clustered: number;
+  topics: Topic[];
+}
