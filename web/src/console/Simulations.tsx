@@ -59,10 +59,13 @@ export function RunDetail({
   run,
   rerun,
   onRerun,
+  canRerun = true,
 }: {
   run: SimRunDetail;
   rerun: RerunState;
   onRerun: (scenarioId: string) => void;
+  /** Reruns call the real model (money), so only admins may start one. */
+  canRerun?: boolean;
 }) {
   const t = run.totals;
   const busy = rerun.state === "running";
@@ -140,7 +143,8 @@ export function RunDetail({
                 <td className="p-2">
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || !canRerun}
+                    title={canRerun ? undefined : "Only admins can start a rerun (it calls the real model)"}
                     onClick={() => onRerun(s.scenario_id)}
                     className="rounded border px-2 py-0.5 text-xs disabled:opacity-40"
                   >
@@ -156,7 +160,7 @@ export function RunDetail({
   );
 }
 
-export function Simulations() {
+export function Simulations({ canRerun = true }: { canRerun?: boolean }) {
   const [runs, setRuns] = useState<SimRunSummary[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<SimRunDetail | null>(null);
@@ -214,7 +218,7 @@ export function Simulations() {
       </aside>
       <main className="overflow-y-auto p-4">
         {error && <p className="mb-2 text-sm text-red-700">{error}</p>}
-        {detail ? <RunDetail run={detail} rerun={rerun} onRerun={start} /> : <p className="text-sm text-stone-500">Select a run.</p>}
+        {detail ? <RunDetail run={detail} rerun={rerun} onRerun={start} canRerun={canRerun} /> : <p className="text-sm text-stone-500">Select a run.</p>}
       </main>
     </div>
   );

@@ -39,6 +39,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from baton.llm.client import LLMClient
+from baton.llm.resilience import LLMUnavailableError
 from baton.llm.types import Msg, ToolSpec
 from baton.prompts import load_prompt
 from baton.runtime.language import register
@@ -314,6 +315,8 @@ class GroundingChecker:
             resp = llm.complete(
                 self.prompt.text, [Msg(role="user", content=message)], tools=[self.tool]
             )
+        except LLMUnavailableError:
+            raise  # the model is down: the agent apologises and hands off (Part 07)
         except Exception:  # an unavailable judge must not let the answer through unchecked
             return [], False
         call = next((c for c in resp.tool_calls if c.name == GROUNDING_TOOL), None)

@@ -29,6 +29,17 @@ class Settings(BaseSettings):
     baton_llm: Literal["anthropic", "fake"] | None = None
     # Ask the API to retry a refused request on a fallback model (server-side fallbacks beta).
     baton_llm_fallbacks: bool = True
+    # Reliability (Part 07, baton.llm.resilience). Per-request timeout; retries with backoff on
+    # transient errors; on overload the next attempt uses BATON_FALLBACK_MODEL (empty = none);
+    # after BATON_LLM_BREAKER_FAILURES failed calls in a row the circuit opens for the cooldown
+    # and the agent hands conversations to a human with an apology.
+    # 30 s: a turn makes several calls, and the worst case (timeout x attempts) must stay
+    # well inside the 5-minute turn lease.
+    baton_llm_timeout_s: float = Field(default=30.0, gt=0)
+    baton_llm_retries: int = Field(default=2, ge=0, le=5)
+    baton_fallback_model: str = "claude-haiku-5-5"
+    baton_llm_breaker_failures: int = Field(default=5, ge=1)
+    baton_llm_breaker_cooldown_s: float = Field(default=30.0, gt=0)
 
     mock_commerce_url: str = "http://localhost:8300"
 
@@ -79,9 +90,12 @@ class Settings(BaseSettings):
     # Where the customer-facing web app lives; SMS replies that don't fit link here.
     baton_web_url: str = "http://localhost:5173"
 
-    # Shared secret for the ops console (real auth in Part 07). Unset means the console and
-    # the operator APIs refuse every request (503), rather than being open.
-    baton_console_secret: SecretStr | None = None
+    # ---- Auth (Part 07) ----
+    # Console users live in the database (`baton-admin create-user`). When there are none yet,
+    # these create the first admin at startup, which is how a fresh deploy gets its login.
+    baton_admin_username: str = ""
+    baton_admin_password: SecretStr | None = None
+    baton_session_hours: int = Field(default=12, ge=1, le=24 * 30)
     # Signs the "full answer" links in long SMS replies (see baton.channels.links). Unset
     # means long SMS replies are cut without a link.
     baton_link_secret: SecretStr | None = None
@@ -92,17 +106,64 @@ class Settings(BaseSettings):
     twilio_from_number: str = ""
     sms_provider: Literal["console", "twilio"] = "console"
 
-    # Email. Inbound is a generic JSON webhook guarded by a shared secret header.
+    # Email. Inbound is a generic JSON webhook authenticated with an API key (scope `email`).
     email_provider: Literal["console", "smtp", "resend"] = "console"
     email_from: str = "support@northwind.example"
-    email_webhook_secret: SecretStr | None = None
     resend_api_key: SecretStr | None = None
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_username: str = ""
     smtp_password: SecretStr | None = None
 
+    # ---- Abuse and cost protection (Part 07, baton.api.limits / baton.runtime.budget) ----
+    # Web chat, per client IP: messages per minute and new conversations per hour.
+    rate_limit_ip_messages_per_minute: int = Field(default=20, ge=0)
+    rate_limit_ip_conversations_per_hour: int = Field(default=20, ge=0)
+    # Messages per minute into any one conversation (all channels).
+    rate_limit_conversation_messages_per_minute: int = Field(default=8, ge=0)
+    # Customer messages one conversation may send the agent; 0 = no cap.
+    max_turns_per_conversation: int = Field(default=40, ge=0)
+    # LLM tokens (input + output) per UTC day across the agent and Watchtower; 0 = no budget.
+    daily_token_budget: int = Field(default=0, ge=0)
+    # Longest customer message accepted, in characters.
+    max_message_chars: int = Field(default=2000, ge=100, le=20_000)
+    # Trust X-Forwarded-For from the platform's proxy for the client IP.
+    trust_proxy: bool = False
+
+    # ---- Observability (Part 07) ----
+    # OpenTelemetry spans: `console` (stdout), `otlp` (OTEL_EXPORTER_OTLP_ENDPOINT) or `none`.
+    otel_traces_exporter: Literal["console", "otlp", "none"] = "console"
+    otel_service_name: str = "baton"
+    # When set, GET /metrics needs `Authorization: Bearer <token>`.
+    metrics_token: SecretStr | None = None
+
+    # ---- Web serving and security headers (Part 07) ----
+    # The built web app (`npm run build`). When the folder exists the API serves it, so one
+    # origin hosts the widget, the demo store, the console and the API.
+    web_dist_dir: Path = REPO_ROOT / "web" / "dist"
+    # Extra origins allowed to call the API cross-origin (comma-separated). Empty = same
+    # origin only, which is all the bundled web app needs.
+    cors_origins: str = ""
+    # Who may embed the widget in an iframe (CSP frame-ancestors); the console is never framable.
+    widget_frame_ancestors: str = "*"
+    # How long a shutdown waits for agent turns in flight before exiting.
+    shutdown_grace_s: float = Field(default=20.0, ge=0)
+
+    # ---- Public demo (Part 07) ----
+    # Token for the mock store's POST /admin/reset, used by the nightly `scripts.reset_demo`.
+    mock_commerce_admin_token: SecretStr | None = None
+
     log_level: str = "INFO"
+
+    @model_validator(mode="after")
+    def _database_driver(self) -> "Settings":
+        """Platforms hand out `postgres://` / `postgresql://` URLs, which SQLAlchemy would open
+        with psycopg2; Baton ships psycopg 3, so name that driver."""
+        for prefix in ("postgres://", "postgresql://"):
+            if self.database_url.startswith(prefix):
+                rest = self.database_url.removeprefix(prefix)
+                self.database_url = f"postgresql+psycopg://{rest}"
+        return self
 
     @model_validator(mode="after")
     def _resolve_llm(self) -> "Settings":

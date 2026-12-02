@@ -13,6 +13,7 @@ from baton.aop.models import AOPBundle
 from baton.config import Settings
 from baton.knowledge.articles import KBFormatError, load_articles
 from baton.llm import AnthropicClient, LLMClient
+from baton.runtime.budget import TokenBudget
 from baton.watchtower.rubric import RubricScorer
 from baton.watchtower.rules import Rule, load_rules
 from baton.watchtower.service import Watchtower
@@ -58,4 +59,5 @@ def build_watchtower(
         rubric=rubric,
         articles=articles,
         idle=timedelta(minutes=settings.watchtower_idle_minutes),
+        budget=TokenBudget(sessions, settings.daily_token_budget),
     )

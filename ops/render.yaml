@@ -1,0 +1,101 @@
+# Render Blueprint for the public Baton demo (see docs/DEPLOY.md for the click-by-click).
+# In Render: New -> Blueprint -> pick this repo -> Blueprint file path: ops/render.yaml.
+#
+# What it creates (about $21/month at the plans below; see DEPLOY.md for cheaper options):
+#   baton         web service: the API + the built web app (widget, demo store, console)
+#   baton-store   private service: the Northwind mock store (not reachable from the internet)
+#   baton-reset   cron job: nightly demo reset (store back to seed, conversations replaced)
+#   baton-db      managed Postgres
+# Secrets marked `sync: false` are asked for once when the Blueprint is created and live only
+# in Render's environment settings, never in this repo.
+
+envVarGroups:
+  - name: baton-shared
+    envVars:
+      - key: MOCK_COMMERCE_ADMIN_TOKEN   # the reset job uses it to reset the store
+        generateValue: true
+
+databases:
+  - name: baton-db
+    plan: basic-256mb
+    databaseName: baton
+    user: baton
+    postgresMajorVersion: "17"
+    ipAllowList: []                     # reachable only from Render's private network
+
+services:
+  - type: web
+    name: baton
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: starter
+    numInstances: 1                     # one process: rate limits and the Watchtower worker are per process
+    healthCheckPath: /readyz
+    preDeployCommand: python -m scripts.serve migrate
+    autoDeploy: true                    # every push to the default branch (CI gates the merge)
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: { name: baton-db, property: connectionString }
+      - key: MOCK_COMMERCE_URL
+        fromService: { type: pserv, name: baton-store, property: hostport }
+      - fromGroup: baton-shared
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: BATON_ADMIN_USERNAME
+        value: admin
+      - key: BATON_ADMIN_PASSWORD        # the first console login; change it after
+        sync: false
+      - key: BATON_WEB_URL               # this service's URL, e.g. https://baton.onrender.com
+        sync: false
+      - key: BATON_PUBLIC_URL            # the same URL (webhooks are signed against it)
+        sync: false
+      - key: BATON_LINK_SECRET
+        generateValue: true
+      - key: METRICS_TOKEN               # Prometheus scrapes /metrics with this bearer token
+        generateValue: true
+      - key: TRUST_PROXY
+        value: "true"
+      # Public demo cost and abuse limits (docs/DEPLOY.md explains each).
+      - key: DAILY_TOKEN_BUDGET
+        value: "3000000"
+      - key: MAX_TURNS_PER_CONVERSATION
+        value: "30"
+      - key: RATE_LIMIT_IP_MESSAGES_PER_MINUTE
+        value: "12"
+      - key: RATE_LIMIT_IP_CONVERSATIONS_PER_HOUR
+        value: "10"
+      - key: MAX_MESSAGE_CHARS
+        value: "1500"
+      - key: WATCHTOWER_INTERVAL_S
+        value: "300"
+      - key: OTEL_TRACES_EXPORTER        # set to otlp + OTEL_EXPORTER_OTLP_ENDPOINT to ship spans
+        value: none
+
+  - type: pserv
+    name: baton-store
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: python -m scripts.serve mock-commerce --port 8300
+    plan: starter
+    numInstances: 1
+    envVars:
+      - fromGroup: baton-shared
+      - key: MOCK_COMMERCE_DATABASE_URL  # ephemeral: reseeded on every restart, which suits a demo
+        value: sqlite:////app/var/mock_commerce.db
+
+  - type: cron
+    name: baton-reset
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: python -m scripts.reset_demo
+    schedule: "0 8 * * *"               # 08:00 UTC, midnight in California
+    plan: starter
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: { name: baton-db, property: connectionString }
+      - key: MOCK_COMMERCE_URL
+        fromService: { type: pserv, name: baton-store, property: hostport }
+      - fromGroup: baton-shared

@@ -16,7 +16,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, ProgrammingError
 
 from baton.aop.compiler import compile_aops
 from baton.api.logging import configure_logging
@@ -118,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
     except RulesError as exc:
         print(f"baton-watchtower: rules.yaml: {exc}", file=sys.stderr)
         return 2
-    except OperationalError:
+    except (OperationalError, ProgrammingError):  # SQLite and Postgres say "no table" differently
         print(f"baton-watchtower: {NOT_MIGRATED}", file=sys.stderr)
         return 2
 

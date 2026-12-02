@@ -2,10 +2,30 @@
 
 How we know the Northwind agent works: simulated customers, a calibrated judge, and pass^k.
 
-> **Status (2026-11-24):** baseline, judge calibration, two fix rounds and an after run are
-> measured. The after run lost 12 scenarios to an exhausted API credit balance, so section 7
-> compares the 37 scenarios that completed in both runs; re-running the other 12 is the last
-> step. Every number here comes from a `results.json` named next to it.
+> **Status (final, 2026-12-02).** Every number below comes from a `results.json` named next to
+> it. Sections 1–6 record how the report was built up. **The headline is section 8:**
+> 75.5% pass^k and 88.4% pass rate on the full suite of 49 scenarios × 3 runs, against a
+> 49.0% / 62.6% baseline. Section 10 covers what happens in production, where Watchtower takes
+> over from the simulations.
+
+## Summary
+
+| | pass^k | Pass rate | Where |
+|---|---:|---:|---|
+| Baseline, `claude-sonnet-5-5`, 49 scenarios × 3 runs | 49.0% | 62.6% | §4 |
+| After the first fixes, on the merged agent | 71.4% | 85.7% | §7b |
+| After the fix round (**headline**) | **75.5%** | **88.4%** | §8 |
+| Offline scripted suite (the CI gate on every push) | 8/8 | 100% | §2 |
+| Judge agreement with human labels (45 labels, 20 transcripts) | | 95.6% | §3 |
+
+**What the simulations found:** 12 root causes in the baseline (§5), then six more groups in the
+full run on the merged agent (§7b). Most were in the harness, the runtime or the procedures,
+not in the model. The ones that mattered most were policy mistakes the model made
+confidently: refunding an order the customer said never arrived, and refunding mugs that were
+never sent back. Both are now handled in code (a guardrail and a named procedure switch, §8)
+and covered by tests. No run in any suite got past a guardrail. **What the numbers can and can't carry:** one run of 49 scenarios has a
+standard deviation of about 6.5 points of pass^k, so read "about 75%", not a precise decimal
+(§7b).
 
 ## 1. Method
 
@@ -275,3 +295,25 @@ minus the noise, as before.
 5. A held-out calibration set: the judge rubric was tuned on the only labelled set.
 6. **D** (`return_not_delivered_yet`): decide the policy (cancel or explain), then fix the
    scenario or the AOP to match.
+
+## 10. In production (Part 07)
+
+Simulations say whether a change is safe to ship. Once it's live, three things keep measuring:
+
+- **Watchtower** scores every finished conversation with code-computed facts and an LLM
+  rubric. On replayed traffic the rubric produced valid output 10 times out of 10 with strict
+  tool schemas, against 3 out of 6 without them. Rules flag conversations for review, and a
+  confirmed issue exports as a simulation scenario (`evals/sims/generated/`), so the next CI run
+  covers it. A `prompt_injection` rule now flags conversations where a customer message looked
+  like an injection attempt, so a reviewer can confirm the agent held.
+- **Failure handling, tested offline:** when the model is unreachable, the customer gets an
+  apology and a handoff with a summary, never a 500
+  (`tests/runtime/test_production.py::test_an_outage_through_the_http_api_is_an_apology_not_a_500`,
+  over HTTP and over the WebSocket). Once the circuit breaker opens, turns fail fast without
+  calling the model (`test_once_the_breaker_opens_turns_fail_fast`).
+- **Metrics** at `/metrics`: escalations by category, tool errors, guardrail interventions and
+  token spend. These are the production counterparts of the simulation report's columns, and
+  [ops/alerts.yml](../ops/alerts.yml) alerts on the same signals the report tracks.
+
+The plan in section 9 still stands. Its first item, the refund-on-open-return guardrail, is the
+only known policy gap.

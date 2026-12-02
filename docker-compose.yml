@@ -1,0 +1,64 @@
+# Everything Baton needs, locally:  docker compose up --build   ->  http://localhost:8000
+#   /demo-store.html (chat widget), /console (log in with BATON_ADMIN_USERNAME / _PASSWORD)
+# Reads ANTHROPIC_API_KEY (and anything below) from your shell or .env. Without a key the app
+# runs, but the agent answers 503 "needs a real model" (tests use a scripted model instead).
+name: baton
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: baton
+      POSTGRES_PASSWORD: baton
+      POSTGRES_DB: baton
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U baton -d baton"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mock-commerce:
+    build: .
+    command: ["python", "-m", "scripts.serve", "mock-commerce", "--port", "8300"]
+    environment:
+      MOCK_COMMERCE_DATABASE_URL: sqlite:////app/var/mock_commerce.db
+      MOCK_COMMERCE_ADMIN_TOKEN: ${MOCK_COMMERCE_ADMIN_TOKEN:-local-reset-token}
+    volumes:
+      - storedata:/app/var
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8300/healthz', timeout=4)"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mock-commerce:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${BATON_PORT:-8000}:8000"   # localhost only: the default password is below
+    environment:
+      DATABASE_URL: postgresql+psycopg://baton:baton@postgres:5432/baton
+      MOCK_COMMERCE_URL: http://mock-commerce:8300
+      MOCK_COMMERCE_ADMIN_TOKEN: ${MOCK_COMMERCE_ADMIN_TOKEN:-local-reset-token}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      BATON_MODEL: ${BATON_MODEL:-claude-sonnet-5-5}
+      BATON_ADMIN_USERNAME: ${BATON_ADMIN_USERNAME:-admin}
+      BATON_ADMIN_PASSWORD: ${BATON_ADMIN_PASSWORD:-change-this-password}
+      BATON_WEB_URL: http://localhost:${BATON_PORT:-8000}
+      BATON_PUBLIC_URL: http://localhost:${BATON_PORT:-8000}
+      BATON_LINK_SECRET: ${BATON_LINK_SECRET:-local-link-secret}
+      TRUST_PROXY: "false"
+      DAILY_TOKEN_BUDGET: ${DAILY_TOKEN_BUDGET:-0}
+      # Watchtower's rubric calls the model for every finished conversation; opt in locally.
+      WATCHTOWER_INTERVAL_S: ${WATCHTOWER_INTERVAL_S:-0}
+      OTEL_TRACES_EXPORTER: ${OTEL_TRACES_EXPORTER:-none}
+
+volumes:
+  pgdata:
+  storedata:

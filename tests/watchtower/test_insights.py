@@ -1,6 +1,7 @@
 """Dashboard numbers on generated traffic, checked against independent SQL; topic clustering
 on the same traffic with HashingEmbedder + FakeLLM naming."""
 
+import re
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -15,6 +16,7 @@ from baton.llm import FakeLLM, HashingEmbedder, LLMResponse, ToolCall
 from baton.watchtower.insights import DateRange, summary, topics
 from baton.watchtower.topics import choose_k, cluster_topics, kmeans
 from scripts.generate_traffic import TrafficReport, delete_generated, generate
+from tests.dbutil import database_url, fresh_engine
 
 NOW = datetime(2026, 11, 30, 18, 0, tzinfo=UTC)
 RANGE = DateRange(start=date(2026, 11, 16), end=date(2026, 11, 30))
@@ -24,8 +26,7 @@ RANGE = DateRange(start=date(2026, 11, 16), end=date(2026, 11, 30))
 def traffic(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Iterator[tuple[sessionmaker[Session], TrafficReport]]:
-    path = tmp_path_factory.mktemp("traffic") / "baton.db"
-    url = f"sqlite:///{path.as_posix()}"
+    url = database_url(tmp_path_factory.mktemp("traffic"))
     engine = make_engine(url)
     Base.metadata.create_all(engine)
     settings = Settings(database_url=url, baton_llm="fake")
@@ -45,10 +46,16 @@ def test_generation_scores_everything_offline(
 
 
 def _sql(sessions: sessionmaker[Session], query: str) -> list[tuple[object, ...]]:
-    # Bounds as strings in SQLAlchemy's SQLite storage format (no deprecated datetime adapter).
-    fmt = "%Y-%m-%d %H:%M:%S.%f"
-    bounds = {"start": RANGE.start_dt.strftime(fmt), "end": RANGE.end_dt.strftime(fmt)}
+    """Raw SQL on SQLite or Postgres (CI runs both): JSON fields are written
+    `json_extract(t.payload, '$.x')` and become `t.payload->>'x'` on Postgres."""
     with sessions() as s:
+        if s.get_bind().dialect.name == "postgresql":
+            query = re.sub(r"json_extract\((\w+\.\w+), '\$\.(\w+)'\)", r"(\1->>'\2')", query)
+            bounds: dict[str, object] = {"start": RANGE.start_dt, "end": RANGE.end_dt}
+        else:
+            # Strings in SQLAlchemy's SQLite storage format (no deprecated datetime adapter).
+            fmt = "%Y-%m-%d %H:%M:%S.%f"
+            bounds = {"start": RANGE.start_dt.strftime(fmt), "end": RANGE.end_dt.strftime(fmt)}
         return [tuple(r) for r in s.execute(text(query), bounds)]
 
 
@@ -203,8 +210,7 @@ def test_unrouted_topics_are_new_aop_candidates(tmp_path: Path) -> None:
     from baton.db.models import ConversationTopic, TopicRun
     from tests.watchtower.support import conversation, trace
 
-    engine = make_engine(f"sqlite:///{(tmp_path / 'b.db').as_posix()}")
-    Base.metadata.create_all(engine)
+    engine = fresh_engine(tmp_path, "b.db")
     sessions = make_session_factory(engine)
     start = datetime(2026, 11, 20, 9, tzinfo=UTC)
     gift = [
@@ -253,7 +259,7 @@ def test_kmeans_separates_obvious_groups() -> None:
 def test_regenerating_replaces_only_generated_traffic(tmp_path: Path) -> None:
     from tests.watchtower.support import conversation
 
-    url = f"sqlite:///{(tmp_path / 'g.db').as_posix()}"
+    url = database_url(tmp_path, "g.db")
     engine = make_engine(url)
     Base.metadata.create_all(engine)
     sessions = make_session_factory(engine)
@@ -262,9 +268,8 @@ def test_regenerating_replaces_only_generated_traffic(tmp_path: Path) -> None:
     generate(settings, 20, 3, 1, now=NOW, score=False, topics=False)
     second = generate(settings, 10, 3, 2, now=NOW, score=False, topics=False)
     assert second.deleted == 20
-    ((n,),) = [
-        tuple(r) for r in engine.connect().execute(text("SELECT count(*) FROM conversations"))
-    ]
+    with engine.connect() as conn:  # closed, so no transaction is left open
+        n = conn.execute(text("SELECT count(*) FROM conversations")).scalar()
     assert n == 11
     assert delete_generated(sessions) == 10
     with sessions() as s:

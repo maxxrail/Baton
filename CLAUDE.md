@@ -103,5 +103,9 @@ uv run baton-sim run --runs 3   # live sims (needs ANTHROPIC_API_KEY); compare /
 uv run python -m scripts.generate_traffic --n 200   # demo traffic for Watchtower/Insights (offline)
 uv run baton-watchtower score    # score finished conversations (rubric needs ANTHROPIC_API_KEY)
 uv run baton-watchtower topics   # cluster + name topics; also: flags, rules
+uv run baton-admin create-user NAME --role admin   # console users; also: create-api-key, users, ...
+docker compose up --build        # Postgres + mock store + API serving the web app (:8000)
+uv run python -m scripts.reset_demo   # the nightly demo reset (store, conversations, traffic)
+BATON_TEST_DATABASE_URL=postgresql+psycopg://... uv run pytest -q   # the suite on Postgres
 cd web && npm install && npm run dev
 ```

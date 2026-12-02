@@ -3,47 +3,13 @@
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
-from baton.api.auth import COOKIE, SESSION_TTL_S, operator_from_token, session_token
 from baton.knowledge.base import KnowledgeBase
-from tests.channels.conftest import CONSOLE_SECRET, OPS, Harness
+from tests.auth_support import AGENT_PASSWORD, AGENT_USER
+from tests.channels.conftest import OPS, Harness
 from tests.knowledge.judge import judge, supported_if
 from tests.runtime.support import call, say
 
-# ---------------------------------------------------------------- auth
-
-
-def test_session_tokens_are_signed_and_expire() -> None:
-    token = session_token("s3cret", "sam", now=1_000)
-    assert operator_from_token("s3cret", token, now=1_001) == "sam"
-    assert operator_from_token("other", token, now=1_001) is None  # secret rotated
-    assert operator_from_token("s3cret", token.replace("sam", "eve"), now=1_001) is None
-    assert operator_from_token("s3cret", token, now=1_000 + SESSION_TTL_S + 1) is None
-    assert operator_from_token("s3cret", "garbage", now=1_001) is None
-
-
-def test_login_sets_an_httponly_strict_cookie(harness: Harness) -> None:
-    c = harness.client
-    c.app.state.settings.baton_web_url = "http://localhost:5173"  # type: ignore[attr-defined]
-    assert c.get("/ops/me").status_code == 401
-    assert c.post("/ops/login", json={"name": "sam", "secret": "wrong"}).status_code == 401
-    assert c.post("/ops/login", json={"name": "<b>", "secret": CONSOLE_SECRET}).status_code == 422
-    resp = c.post("/ops/login", json={"name": "sam", "secret": CONSOLE_SECRET})
-    assert resp.status_code == 204
-    cookie = resp.headers["set-cookie"]
-    assert "HttpOnly" in cookie
-    assert "SameSite=strict" in cookie
-    assert CONSOLE_SECRET not in cookie
-    assert c.get("/ops/me").json() == {"name": "sam"}
-    c.post("/ops/logout")
-    c.cookies.delete(COOKIE)
-    assert c.get("/ops/me").status_code == 401
-
-
-def test_console_is_closed_without_a_secret(harness: Harness) -> None:
-    harness.client.app.state.settings.baton_console_secret = None  # type: ignore[attr-defined]
-    assert harness.client.get("/ops/conversations", headers=OPS).status_code == 503
-    resp = harness.client.post("/ops/login", json={"name": "sam", "secret": "anything"})
-    assert resp.status_code == 503
+# Login, sessions, roles and API keys: tests/channels/test_auth.py
 
 
 # ---------------------------------------------------------------- inbox
@@ -82,7 +48,8 @@ def test_inbox_socket_needs_a_session(harness: Harness) -> None:
 def test_inbox_socket_pushes_new_conversations_and_messages(harness: Harness) -> None:
     h = harness
     h.client.app.state.settings.baton_web_url = "http://localhost:5173"  # type: ignore[attr-defined]
-    h.client.post("/ops/login", json={"name": "sam", "secret": CONSOLE_SECRET})
+    login = {"username": AGENT_USER, "password": AGENT_PASSWORD}
+    assert h.client.post("/ops/login", json=login).status_code == 204
     h.llm.route_to = "none"
     h.llm.push(say("Hello!"))
     with h.client.websocket_connect("/ws/ops") as ws:

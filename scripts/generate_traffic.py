@@ -56,7 +56,7 @@ HOUR_WEIGHTS = [1, 1, 1, 1, 1, 2, 3, 5, 7, 9, 10, 10, 9, 9, 8, 8, 8, 9, 10, 9, 7
 def migrate(url: str) -> None:
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.set_main_option("sqlalchemy.url", url)
+    cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))  # configparser escaping
     cfg.attributes["configure_logger"] = False
     command.upgrade(cfg, "head")
 
@@ -199,8 +199,11 @@ def generate(
     live: bool = False,
     score: bool = True,
     topics: bool = True,
+    offline: bool = False,
     now: datetime | None = None,
 ) -> TrafficReport:
+    """`offline=True` never calls the model, even with a key: deterministic scores only and
+    keyword topic names (the nightly demo reset uses it, so it costs nothing)."""
     now = now or datetime.now(UTC)
     sessions = make_session_factory(make_engine(settings.database_url))
     deleted = 0 if keep else delete_generated(sessions)
@@ -222,10 +225,12 @@ def generate(
             ids.append(insert_conversation(session, record, channel, start, rng, now))
 
     report = TrafficReport(inserted=len(ids), deleted=deleted, ids=ids)
-    llm = build_llm(settings)
+    llm = None if offline else build_llm(settings)
     if score:
         bundle = compile_aops(settings.aops_dir, prompts_dir=settings.prompts_dir)
-        watchtower = build_watchtower(settings, sessions, bundle, llm=llm)
+        watchtower = build_watchtower(
+            settings, sessions, bundle, llm=llm, use_rubric=llm is not None
+        )
         watchtower.clock = lambda: now
         outcomes = watchtower.score_pending(limit=len(ids) + 1000)
         report.scored = len(outcomes)

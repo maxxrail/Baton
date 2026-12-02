@@ -20,7 +20,8 @@ from baton.channels.email import (
 )
 from baton.db import Conversation, Message
 from baton.runtime.state import acquire_turn, load_state, release_turn, save_state
-from tests.channels.conftest import AVA_EMAIL, EMAIL_SECRET, Harness
+from tests.auth_support import AGENT_OPS, EMAIL_KEY
+from tests.channels.conftest import AVA_EMAIL, Harness
 from tests.runtime.support import say, state_of
 
 # ---------------------------------------------------------------- quoted history (pure)
@@ -211,18 +212,31 @@ def test_a_retried_webhook_is_processed_once(harness: Harness) -> None:
     assert len(harness.email.sent) == 1
 
 
-def test_webhook_secret_is_required(harness: Harness) -> None:
+def test_the_webhook_needs_an_api_key_with_the_email_scope(harness: Harness) -> None:
     payload = {"from": AVA_EMAIL, "text": "hi", "message_id": "<z@mail.example>"}
-    assert harness.client.post("/channels/email/inbound", json=payload).status_code == 403
-    wrong = {"x-baton-webhook-secret": EMAIL_SECRET + "x"}
-    resp = harness.client.post("/channels/email/inbound", json=payload, headers=wrong)
-    assert resp.status_code == 403
-    harness.client.app.state.settings.email_webhook_secret = None  # type: ignore[attr-defined]
-    resp = harness.client.post(
-        "/channels/email/inbound", json=payload, headers={"x-baton-webhook-secret": EMAIL_SECRET}
-    )
-    assert resp.status_code == 503
+    post = harness.client.post
+    assert post("/channels/email/inbound", json=payload).status_code == 401
+    wrong = {"Authorization": f"Bearer {EMAIL_KEY}x"}
+    assert post("/channels/email/inbound", json=payload, headers=wrong).status_code == 401
+    # A valid key without the `email` scope (an ops-only key) is refused too.
+    assert post("/channels/email/inbound", json=payload, headers=AGENT_OPS).status_code == 403
+    # The header form works as well as the bearer form.
     assert _conversations(harness) == []
+    resp = post("/channels/email/inbound", json=payload, headers={"X-Baton-Api-Key": EMAIL_KEY})
+    assert resp.status_code == 202
+
+
+def test_a_revoked_key_stops_working(harness: Harness) -> None:
+    from datetime import UTC, datetime
+
+    from baton.db.models import ApiKey
+
+    with harness.sessions() as s:
+        for key in s.query(ApiKey):
+            key.revoked_at = datetime.now(UTC)
+        s.commit()
+    resp = harness.send_email()
+    assert resp.status_code == 401
 
 
 def test_email_reply_is_plain_text_with_footnotes_and_signature(harness: Harness) -> None:

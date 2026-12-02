@@ -13,16 +13,17 @@ from sqlalchemy.orm import Session, sessionmaker
 from baton.aop.compiler import compile_aops
 from baton.aop.store import load_version, sync_versions
 from baton.db import AOPVersion, make_engine, make_session_factory, session_scope
+from tests.dbutil import database_url
 
 REPO = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
 def factory(tmp_path: Path) -> sessionmaker[Session]:
-    url = f"sqlite:///{(tmp_path / 'v.db').as_posix()}"
+    url = database_url(tmp_path, "v.db")
     cfg = Config(str(REPO / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO / "migrations"))
-    cfg.set_main_option("sqlalchemy.url", url)
+    cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))  # configparser escaping
     cfg.attributes["configure_logger"] = False
     command.upgrade(cfg, "head")  # the real migrations, not create_all
     return make_session_factory(make_engine(url))

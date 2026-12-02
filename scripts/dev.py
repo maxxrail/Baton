@@ -7,11 +7,12 @@
 
 Then open http://localhost:5173/demo-store.html (chat) and http://localhost:5173/console.
 
-Channel secrets that aren't configured in .env get dev-only defaults here (console secret,
-Twilio auth token, email webhook secret, SMS link secret), so the console and
-`scripts.simulate_inbound` work out of the box. They are injected only into these child
-processes; a real deployment that forgets them gets 503s instead (see `baton.api.auth` and
-`baton.api.channels`).
+Channel secrets that aren't configured in .env get dev-only defaults here (Twilio auth
+token, SMS link secret), injected only into these child processes; a real deployment that
+forgets them gets 503s instead. On a local SQLite database that has no console users yet, the
+runner also creates a dev admin (`dev` / `dev-console-password`) and a dev API key (`email` +
+`ops` scopes) so the console and `scripts.simulate_inbound` work out of the box. A deployed
+database gets its first admin from BATON_ADMIN_* instead (see docs/DEPLOY.md).
 
 Works on Windows: plain subprocesses, no shell, Ctrl+C stops everything.
 """
@@ -25,7 +26,13 @@ import sys
 import time
 from pathlib import Path
 
+from sqlalchemy import select
+from sqlalchemy.exc import OperationalError, ProgrammingError
+
+from baton.api.auth import api_key_for, create_api_key, create_user
 from baton.config import REPO_ROOT, Settings
+from baton.db.models import User, UserRole
+from baton.runtime.factory import session_factory_for
 from mock_commerce.db import make_session_factory
 from mock_commerce.seed import reset_and_seed
 
@@ -36,24 +43,40 @@ WEB_DIR = REPO_ROOT / "web"
 
 # Dev-only defaults for secrets .env doesn't set. Never used outside this runner and
 # scripts.simulate_inbound.
-DEV_CONSOLE_SECRET = "dev-console-secret"
 DEV_TWILIO_TOKEN = "dev-twilio-token"
-DEV_EMAIL_SECRET = "dev-email-secret"
 DEV_LINK_SECRET = "dev-link-secret"
+DEV_USER, DEV_PASSWORD = "dev", "dev-console-password"
+DEV_API_KEY = "bk_dev-local-key-not-for-production"
 
 
 def dev_secrets(settings: Settings) -> dict[str, str]:
     """Env vars to add for secrets that aren't configured anywhere."""
     out: dict[str, str] = {}
-    if settings.baton_console_secret is None:
-        out["BATON_CONSOLE_SECRET"] = DEV_CONSOLE_SECRET
     if settings.twilio_auth_token is None:
         out["TWILIO_AUTH_TOKEN"] = DEV_TWILIO_TOKEN
-    if settings.email_webhook_secret is None:
-        out["EMAIL_WEBHOOK_SECRET"] = DEV_EMAIL_SECRET
     if settings.baton_link_secret is None:
         out["BATON_LINK_SECRET"] = DEV_LINK_SECRET
     return out
+
+
+def ensure_dev_credentials(settings: Settings) -> list[str]:
+    """Dev login and API key on a local SQLite database; returns what was created. Never
+    runs against Postgres (a shared or deployed database) and never touches existing users."""
+    if not settings.database_url.startswith("sqlite"):
+        return []
+    created: list[str] = []
+    try:
+        with session_factory_for(settings)() as session:
+            if session.scalar(select(User.id).limit(1)) is None:
+                create_user(session, DEV_USER, DEV_PASSWORD, UserRole.ADMIN)
+                created.append(f"console login -> {DEV_USER} / {DEV_PASSWORD} (dev only)")
+            if api_key_for(session, DEV_API_KEY) is None:
+                create_api_key(session, "dev", ["email", "ops"], "scripts.dev", key=DEV_API_KEY)
+                created.append("dev API key for scripts.simulate_inbound")
+            session.commit()
+    except (OperationalError, ProgrammingError):  # SQLite and Postgres say "no table" differently
+        print("database not migrated: run `uv run alembic upgrade head`", file=sys.stderr)
+    return created
 
 
 def find_npm() -> str | None:
@@ -120,7 +143,10 @@ def main(argv: list[str] | None = None) -> int:
         reset_and_seed(make_session_factory())
         print("mock commerce: reset and seeded")
 
-    secrets = dev_secrets(Settings())
+    settings = Settings()
+    for line in ensure_dev_credentials(settings):
+        print(line)
+    secrets = dev_secrets(settings)
     api_env = {**os.environ, **secrets, "BATON_WEB_URL": f"http://localhost:{args.web_port}"}
     procs = [
         subprocess.Popen(_uvicorn("mock_commerce.app:create_app", args.mock_port, args.reload)),
@@ -136,8 +162,6 @@ def main(argv: list[str] | None = None) -> int:
     if web:
         print(f"demo store     -> http://localhost:{args.web_port}/demo-store.html")
         print(f"console        -> http://localhost:{args.web_port}/console")
-    if "BATON_CONSOLE_SECRET" in secrets:
-        print(f"console secret -> {DEV_CONSOLE_SECRET} (dev default; set BATON_CONSOLE_SECRET)")
     print("Ctrl+C to stop")
     try:
         while all(p.poll() is None for p in procs):

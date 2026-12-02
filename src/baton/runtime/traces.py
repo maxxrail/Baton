@@ -84,7 +84,7 @@ class TurnTrace(BaseModel):
     escalation_reason: str | None = None
     # "human_owned": the conversation was escalated, so the agent stayed silent.
     reply_source: Literal[
-        "llm", "rewrite", "fallback", "escalation", "human_owned", "abstention"
+        "llm", "rewrite", "fallback", "escalation", "human_owned", "abstention", "limit"
     ] = "llm"
     rejected_replies: list[str] = Field(
         default_factory=list, description="drafts an output guardrail blocked, for debugging"

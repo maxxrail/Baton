@@ -1,18 +1,21 @@
 """`scripts.simulate_inbound` signs requests the way the real webhooks expect."""
 
+import pytest
+
 from baton.config import Settings
 from scripts import simulate_inbound
-from tests.channels.conftest import AVA_EMAIL, CONSOLE_SECRET, EMAIL_SECRET, TWILIO_TOKEN, Harness
+from tests.auth_support import ADMIN_KEY
+from tests.channels.conftest import AVA_EMAIL, TWILIO_TOKEN, Harness
 from tests.runtime.support import say
 
 
+@pytest.fixture(autouse=True)
+def _api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BATON_API_KEY", ADMIN_KEY)
+
+
 def _settings() -> Settings:
-    return Settings(  # type: ignore[call-arg]
-        _env_file=None,
-        twilio_auth_token=TWILIO_TOKEN,
-        email_webhook_secret=EMAIL_SECRET,
-        baton_console_secret=CONSOLE_SECRET,
-    )
+    return Settings(_env_file=None, twilio_auth_token=TWILIO_TOKEN)  # type: ignore[call-arg]
 
 
 def test_simulated_sms_passes_the_signature_check_and_gets_a_reply(harness: Harness) -> None:
@@ -32,7 +35,7 @@ def test_simulated_sms_passes_the_signature_check_and_gets_a_reply(harness: Harn
     assert reply == "Hi from Northwind!"
 
 
-def test_simulated_email_carries_the_webhook_secret(harness: Harness) -> None:
+def test_simulated_email_carries_the_api_key(harness: Harness) -> None:
     harness.llm.route_to = "none"
     harness.llm.push(say("Hello Ava."))
     resp = simulate_inbound.send_email(

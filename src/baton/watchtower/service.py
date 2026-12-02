@@ -37,6 +37,7 @@ from baton.db.models import (
 )
 from baton.db.session import session_scope
 from baton.knowledge.articles import Article
+from baton.runtime.budget import TokenBudget
 from baton.runtime.redact import redact
 from baton.watchtower.facts import ConversationFacts, TraceRow, conversation_facts
 from baton.watchtower.rubric import (
@@ -54,7 +55,7 @@ log = structlog.get_logger("baton.watchtower")
 DETERMINISTIC = "deterministic"
 RUBRIC = "rubric"
 # Bump when `conversation_facts` changes meaning, so every conversation is scored again.
-DETERMINISTIC_VERSION = "facts@1"
+DETERMINISTIC_VERSION = "facts@2"  # @2: injection_suspected (Part 07)
 
 
 @dataclass
@@ -176,8 +177,12 @@ class Watchtower:
         articles: Sequence[Article] = (),
         idle: timedelta = timedelta(minutes=30),
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        budget: TokenBudget | None = None,
     ) -> None:
+        """`budget`: the daily token budget shared with the agent. While it's used up the
+        rubric is skipped (and not recorded, so it runs once the budget resets)."""
         self.sessions = sessions
+        self.budget = budget
         self.bundle = bundle
         self.rules = rules
         self.rubric = rubric
@@ -185,6 +190,11 @@ class Watchtower:
         self.idle = idle
         self.clock = clock
         self._failed: set[str] = set()
+
+    def _rubric_on(self) -> bool:
+        if self.rubric is None:
+            return False
+        return self.budget is None or not self.budget.exhausted()
 
     # ------------------------------------------------------------------ which conversations
 
@@ -200,7 +210,8 @@ class Watchtower:
         )
         has_messages = exists().where(Message.conversation_id == Conversation.id)
         missing = [~exists(_scored(DETERMINISTIC, DETERMINISTIC_VERSION))]
-        if self.rubric is not None:
+        if self._rubric_on():
+            assert self.rubric is not None
             missing.append(~exists(_scored(RUBRIC, self.rubric.version)))
         query = (
             select(Conversation.id)
@@ -247,7 +258,7 @@ class Watchtower:
         ):
             outcome.new_scores.append(DETERMINISTIC)
 
-        if self.rubric is not None:
+        if self.rubric is not None and self._rubric_on():
             existing = self._existing(conversation_id, RUBRIC, self.rubric.version, through)
             if existing is not None:
                 if existing.error is None:
@@ -261,6 +272,8 @@ class Watchtower:
                     cited_articles(loaded, self.articles),
                 )
                 outcome.rubric, outcome.rubric_error = result.scores, result.error
+                if self.budget is not None:
+                    self.budget.add(result.input_tokens + result.output_tokens)
                 payload = dumps(result.scores) if result.scores else {}
                 if result.transient:
                     log.warning(

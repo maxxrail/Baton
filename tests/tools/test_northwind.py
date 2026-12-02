@@ -2,6 +2,7 @@
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from baton.knowledge.base import KnowledgeBase
 from baton.knowledge.retrieve import Retriever
@@ -338,3 +339,50 @@ def test_an_embedding_outage_reports_knowledge_unavailable(
     )
     assert out.error is not None
     assert out.error.code == "KNOWLEDGE_UNAVAILABLE"
+
+
+def test_a_post_with_an_idempotency_key_is_retried_with_the_same_key() -> None:
+    """Part 07: the key makes the retry safe, so a timed-out write is tried again."""
+    seen: list[str | None] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("idempotency-key"))
+        if len(seen) == 1:
+            raise httpx.ReadTimeout("slow", request=request)
+        return httpx.Response(201, json={"order_number": "NW-1"})
+
+    client = _client(httpx.MockTransport(handle))
+    out = client.post("/orders/NW-1/refund", {}, idempotency_key="baton-abc")
+    assert out == {"order_number": "NW-1"}
+    assert seen == ["baton-abc", "baton-abc"]
+
+
+def test_a_retried_refund_is_applied_once_by_the_store(store_http: TestClient) -> None:
+    """End to end against the mock store: the first attempt commits but its response is lost
+    (a timeout), the retry replays the stored answer, and the customer is refunded once."""
+    attempts = 0
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        response = store_http.request(
+            request.method, request.url.path, content=request.content, headers=request.headers
+        )
+        if attempts == 1:
+            raise httpx.ReadTimeout("response lost after the store committed", request=request)
+        return httpx.Response(response.status_code, content=response.content)
+
+    client = _client(httpx.MockTransport(flaky))
+    body: dict[str, object] = {"amount_cents": 500, "reason": "damaged"}
+    out = client.post("/orders/NW-10002/refund", body, idempotency_key="baton-once")
+    assert attempts == 2
+    assert out["refunded_cents"] == 500  # one refund, not two
+    order = store_http.get("/orders/NW-10002").json()
+    assert order["refunded_cents"] == 500
+
+
+def test_a_bare_host_and_port_gets_a_scheme() -> None:
+    from baton.tools.client import normalize_base_url
+
+    assert normalize_base_url("baton-store:8300") == "http://baton-store:8300"
+    assert normalize_base_url("https://store.example/") == "https://store.example"

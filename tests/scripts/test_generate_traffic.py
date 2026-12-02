@@ -8,11 +8,12 @@ from baton.config import get_settings
 from baton.watchtower.cli import main as watchtower
 from scripts import generate_traffic
 from scripts.traffic_pool import POOL, load_pool, slim_trace
+from tests.dbutil import database_url
 
 
 @pytest.fixture
 def database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
-    url = f"sqlite:///{(tmp_path / 'baton.db').as_posix()}"
+    url = database_url(tmp_path, "baton.db")
     monkeypatch.setenv("DATABASE_URL", url)
     get_settings.cache_clear()
     return url

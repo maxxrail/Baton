@@ -2,12 +2,14 @@
 
 from baton.db.models import (
     AOPVersion,
+    ApiKey,
     Base,
     ChannelThread,
     Conversation,
     ConversationScore,
     ConversationStatus,
     ConversationTopic,
+    DailyUsage,
     Flag,
     FlagSeverity,
     FlagStatus,
@@ -17,6 +19,9 @@ from baton.db.models import (
     SmsOptOut,
     TopicRun,
     Trace,
+    User,
+    UserRole,
+    UserSession,
 )
 from baton.db.session import (
     default_session_factory,
@@ -28,12 +33,14 @@ from baton.db.session import (
 
 __all__ = [
     "AOPVersion",
+    "ApiKey",
     "Base",
     "ChannelThread",
     "Conversation",
     "ConversationScore",
     "ConversationStatus",
     "ConversationTopic",
+    "DailyUsage",
     "Flag",
     "FlagSeverity",
     "FlagStatus",
@@ -43,6 +50,9 @@ __all__ = [
     "SmsOptOut",
     "TopicRun",
     "Trace",
+    "User",
+    "UserRole",
+    "UserSession",
     "default_session_factory",
     "get_session",
     "make_engine",

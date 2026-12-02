@@ -4,23 +4,23 @@ Both answer fast and process in the background, because a provider times out lon
 agent turn with tool calls finishes (Twilio gives up after 15 seconds). The reply goes out
 through the channel's sender when the turn is done (`ConversationService.deliver`).
 
-- `POST /channels/email/inbound`: a generic JSON shape (`EmailInbound`), authenticated with the
-  `X-Baton-Webhook-Secret` header (`EMAIL_WEBHOOK_SECRET`). Returns 202.
+- `POST /channels/email/inbound`: a generic JSON shape (`EmailInbound`), authenticated with an
+  API key that has the `email` scope (`Authorization: Bearer bk_...` or `X-Baton-Api-Key`;
+  `baton-admin create-api-key ... --scope email`). Returns 202.
 - `POST /channels/sms/inbound`: Twilio's form post, authenticated by its `X-Twilio-Signature`
   (`TWILIO_AUTH_TOKEN`); a bad or missing signature is a 403. STOP/START/HELP are answered
   in the TwiML response and never reach the agent.
 
-With no secret configured, a webhook answers 503 rather than accepting unauthenticated posts.
+Without TWILIO_AUTH_TOKEN the SMS webhook answers 503 rather than accepting unsigned posts.
 """
 
-import hmac
-from typing import Annotated
 from urllib.parse import parse_qsl
 
 import structlog
-from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 
+from baton.api.auth import require_api_key_scope
 from baton.api.deps import ServiceDep, require_agent
 from baton.channels.email import EmailInbound
 from baton.channels.sms import keyword, normalize_phone, twiml, valid_twilio_signature
@@ -39,17 +39,8 @@ def email_inbound(
     request: Request,
     background: BackgroundTasks,
     service: ServiceDep,
-    x_baton_webhook_secret: Annotated[str | None, Header()] = None,
 ) -> dict[str, bool]:
-    settings: Settings = request.app.state.settings
-    configured = settings.email_webhook_secret
-    secret = configured.get_secret_value() if configured else ""
-    if not secret:
-        raise HTTPException(status_code=503, detail="set EMAIL_WEBHOOK_SECRET to accept email")
-    if not x_baton_webhook_secret or not hmac.compare_digest(
-        secret.encode(), x_baton_webhook_secret.encode()
-    ):
-        raise HTTPException(status_code=403, detail="bad webhook secret")
+    require_api_key_scope(request, "email")
     require_agent(request)
     background.add_task(service.background_email, body)
     return {"accepted": True}

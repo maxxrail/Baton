@@ -42,6 +42,9 @@ class ConversationFacts(BaseModel):
     guardrail_blocks: int = Field(description="tool calls or replies a guardrail blocked/rewrote")
     guardrail_escalations: int
     guardrails_triggered: list[str] = Field(description="guardrails that blocked/rewrote/escalated")
+    injection_suspected: bool = Field(
+        default=False, description="a customer message matched the prompt-injection patterns"
+    )
     tool_errors: int = Field(description="store tool calls that failed (not guardrail blocks)")
     tools_called: list[str] = Field(description="store tools that succeeded, in order, unique")
     escalated: bool = Field(description="handed to a human at some point")
@@ -116,6 +119,7 @@ def conversation_facts(
     payloads = [t.payload for t in traces]
 
     blocks = escalations = tool_errors = 0
+    injection = False
     triggered: list[str] = []
     tools: list[str] = []
     aops: list[str] = []
@@ -128,6 +132,8 @@ def conversation_facts(
         for decision in _dicts(payload.get("guardrails")):
             action = decision.get("action")
             name = str(decision.get("guardrail"))
+            if name == "prompt_injection":
+                injection = True
             if action in INTERVENTIONS:
                 blocks += 1
             elif action == "escalate":
@@ -182,6 +188,7 @@ def conversation_facts(
         guardrail_blocks=blocks,
         guardrail_escalations=escalations,
         guardrails_triggered=triggered,
+        injection_suspected=injection,
         tool_errors=tool_errors,
         tools_called=tools,
         escalated=escalated,

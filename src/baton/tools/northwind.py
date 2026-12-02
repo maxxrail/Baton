@@ -36,9 +36,12 @@ from baton.tools.registry import ToolRegistry, default_registry
 
 @dataclass(frozen=True)
 class ToolContext:
-    """Who the tool is acting for. `customer_id` is None until verification succeeds."""
+    """Who the tool is acting for. `customer_id` is None until verification succeeds.
+
+    `idempotency_key` is sent with the store write, so a retried write is applied once."""
 
     customer_id: str | None
+    idempotency_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -175,14 +178,19 @@ class NorthwindTools:
         assert isinstance(args, s.OrderNumberIn)
         order = self._owned_order(args.order_number, ctx)
         return s.Order.model_validate(
-            self.client.post(f"/orders/{path_part(order.order_number)}/cancel")
+            self.client.post(
+                f"/orders/{path_part(order.order_number)}/cancel",
+                idempotency_key=ctx.idempotency_key,
+            )
         )
 
     def _change_address(self, args: BaseModel, ctx: ToolContext) -> BaseModel:
         assert isinstance(args, s.ChangeAddressIn)
         order = self._owned_order(args.order_number, ctx)
         data = self.client.post(
-            f"/orders/{path_part(order.order_number)}/address", args.address.model_dump()
+            f"/orders/{path_part(order.order_number)}/address",
+            args.address.model_dump(),
+            idempotency_key=ctx.idempotency_key,
         )
         return s.Order.model_validate(data)
 
@@ -190,7 +198,9 @@ class NorthwindTools:
         assert isinstance(args, s.CreateReturnIn)
         order = self._owned_order(args.order_number, ctx)
         data = self.client.post(
-            f"/orders/{path_part(order.order_number)}/return", {"reason": args.reason}
+            f"/orders/{path_part(order.order_number)}/return",
+            {"reason": args.reason},
+            idempotency_key=ctx.idempotency_key,
         )
         return s.ReturnAuthorization.model_validate(data)
 
@@ -200,6 +210,7 @@ class NorthwindTools:
         data = self.client.post(
             f"/orders/{path_part(order.order_number)}/refund",
             {"amount_cents": args.amount_cents, "reason": args.reason},
+            idempotency_key=ctx.idempotency_key,
         )
         return s.Order.model_validate(data)
 
@@ -213,7 +224,9 @@ class NorthwindTools:
         def handler(args: BaseModel, ctx: ToolContext) -> BaseModel:
             assert isinstance(args, s.SubscriptionIdIn)
             sub = self._owned_subscription(args.subscription_id, ctx)
-            data = self.client.post(f"/subscriptions/{path_part(sub.id)}/{action}")
+            data = self.client.post(
+                f"/subscriptions/{path_part(sub.id)}/{action}", idempotency_key=ctx.idempotency_key
+            )
             return s.Subscription.model_validate(data)
 
         return handler

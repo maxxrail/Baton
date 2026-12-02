@@ -12,30 +12,30 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from baton.api.app import create_app
 from baton.config import Settings
-from baton.db import Base, make_engine, make_session_factory
+from baton.db import make_session_factory
 from baton.db.models import ConversationScore, Flag
 from baton.sim.cli import main as baton_sim
 from baton.watchtower.factory import build_watchtower
+from tests.auth_support import OPS, seed_auth
+from tests.dbutil import fresh_engine
 from tests.runtime.support import REPO
 from tests.watchtower.support import conversation, tool, trace
 
-SECRET = "console-test-secret"
-OPS = {"Authorization": f"Bearer {SECRET}"}
 TODAY = datetime.now(UTC).replace(microsecond=0)
 
 
 @pytest.fixture
 def sessions(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = make_engine(f"sqlite:///{(tmp_path / 'baton.db').as_posix()}")
-    Base.metadata.create_all(engine)
-    yield make_session_factory(engine)
+    engine = fresh_engine(tmp_path, "baton.db")
+    factory = make_session_factory(engine)
+    seed_auth(factory)
+    yield factory
     engine.dispose()
 
 
 def _settings(tmp_path: Path, **kw: object) -> Settings:
     return Settings(  # type: ignore[call-arg]
         _env_file=None,
-        baton_console_secret=SECRET,
         baton_llm="fake",
         sim_suite_dir=tmp_path / "sims",
         watchtower_interval_s=0,
@@ -116,7 +116,7 @@ def test_flags_review_and_detail(
     ).json()
     assert reviewed["status"] == "false_positive"
     assert reviewed["note"] == "allowed by policy"
-    assert reviewed["reviewed_by"] == "api"  # the bearer-token operator
+    assert reviewed["reviewed_by"] == "key:test admin"  # the API key's name
     assert (
         client.get("/watchtower/flags?status=open", headers=OPS).json()[0]["rule_id"]
         == "customer_repeated"

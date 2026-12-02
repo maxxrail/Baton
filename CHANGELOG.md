@@ -6,6 +6,23 @@ All notable changes to Baton. Format: [Keep a Changelog](https://keepachangelog.
 ### Changed
 - The Northwind mock store now defaults to port 8300 (was 8100): `scripts/dev.py`, the `MOCK_COMMERCE_URL` default and `.env.example`. Override with `--mock-port`.
 
+## [Part 07] - 2026-12-02 — Ship it
+### Added
+- `Dockerfile` (multi-stage, non-root; the API serves the built web app), `docker-compose.yml` (Postgres, mock store, API), `scripts/serve.py` entrypoint, `/readyz`.
+- Auth: console users (argon2id, roles `admin`/`agent`), revocable database sessions, API keys with scopes, bootstrap admin from `BATON_ADMIN_*`, `/ops/admin/*` endpoints and the `baton-admin` CLI. Migration `0007_auth_usage` (`users`, `user_sessions`, `api_keys`, `daily_usage`).
+- Abuse and cost limits: rate limits per IP, per conversation and on logins; `MAX_TURNS_PER_CONVERSATION`; `DAILY_TOKEN_BUDGET`; `MAX_MESSAGE_CHARS`; prompt-injection detection with a Watchtower fact and a `prompt_injection` rule.
+- Reliability: `ResilientLLM` (retries with backoff, `BATON_FALLBACK_MODEL` on overload, circuit breaker) and an apology plus handoff when the model is down; LLM timeouts; idempotency keys on side-effecting tools and in the mock store; graceful shutdown that drains turns in flight.
+- Observability: OpenTelemetry spans (request, turn, LLM, tool) with a redacting exporter; Prometheus `/metrics`.
+- Security: CSP and security headers, configurable widget framing, optional CORS, `SECURITY.md`; CI dependency audits.
+- Deploy: `ops/render.yaml` (Render Blueprint), Prometheus config, alert rules, Grafana dashboard, runbooks, `docs/DEPLOY.md`; nightly `scripts/reset_demo.py`; the mock store's `POST /admin/reset`.
+- CI: the test suite on Postgres, a docker compose smoke test, and `pip-audit` + `npm audit`.
+- Docs: a new README, `docs/ARCHITECTURE.md`, `docs/DEMO_SCRIPT.md`, the demo GIF, and the final EVAL_REPORT summary.
+### Changed
+- The console login takes a username and password; the shared `BATON_CONSOLE_SECRET` and `EMAIL_WEBHOOK_SECRET` are gone (the email webhook needs an API key with the `email` scope).
+- The mock store commits writes before responding (function-scoped session).
+- Web toolchain: Vite 8, Vitest 5, `@vitejs/plugin-react` 6.
+- `scripts.dev` creates a dev admin and a dev API key on a fresh local database.
+
 ## [Part 06] - 2026-12-01 — Watchtower (always-on QA) + insights
 ### Added
 - `baton.watchtower`: deterministic conversation facts; LLM rubric (`prompts/watchtower_rubric.md`, strict `report_scores` tool: resolution, policy adherence, tone, grounding, sentiment start/end, each with a rationale citing turns); scoring service, idempotent per (conversation, scorer version, last message) and keeping old scores on a version bump; background worker in the API (`WATCHTOWER_INTERVAL_S`, `WATCHTOWER_IDLE_MINUTES`, `WATCHTOWER_BATCH`, `WATCHTOWER_MODEL`).

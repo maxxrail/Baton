@@ -4,13 +4,14 @@ checks, and sockets that must survive bad input."""
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
-from baton.api.auth import operator_from_token
+from baton.api.auth import COOKIE
 from baton.channels.links import LINK_TTL_S, transcript_token, valid_transcript_token
 from baton.db import Message
 from baton.llm import LLMResponse, Msg, ToolSpec
 from baton.runtime import handoff
 from baton.runtime.state import LeaseLostError
-from tests.channels.conftest import CONSOLE_SECRET, LINK_SECRET, OPS, Harness
+from tests.auth_support import AGENT_PASSWORD, AGENT_USER, EMAIL_HEADERS
+from tests.channels.conftest import LINK_SECRET, OPS, Harness
 from tests.runtime.support import messages_of, say, state_of
 
 # ---------------------------------------------------------------- lease ownership
@@ -116,10 +117,8 @@ def test_long_sms_replies_carry_a_signed_link(harness: Harness) -> None:
 
 def _login(h: Harness) -> None:
     h.client.app.state.settings.baton_web_url = "http://localhost:5173"  # type: ignore[attr-defined]
-    assert (
-        h.client.post("/ops/login", json={"name": "sam", "secret": CONSOLE_SECRET}).status_code
-        == 204
-    )
+    login = {"username": AGENT_USER, "password": AGENT_PASSWORD}
+    assert h.client.post("/ops/login", json=login).status_code == 204
 
 
 def test_cookie_writes_from_another_origin_are_refused(harness: Harness) -> None:
@@ -151,7 +150,7 @@ def test_inbox_socket_refuses_other_origins_and_forged_cookies(harness: Harness)
     assert closed.value.code == 4401
 
     h.client.cookies.clear()
-    h.client.cookies.set("baton_console", "sam|1|" + "0" * 64)
+    h.client.cookies.set(COOKIE, "forged-" + "0" * 40)
     with (
         pytest.raises(WebSocketDisconnect) as closed,
         h.client.websocket_connect("/ws/ops") as ws,
@@ -160,16 +159,18 @@ def test_inbox_socket_refuses_other_origins_and_forged_cookies(harness: Harness)
     assert closed.value.code == 4401
 
 
-def test_a_non_ascii_cookie_is_rejected_not_a_crash() -> None:
-    # Browsers can send latin-1 cookie bytes; the str compare used to raise TypeError (a 500).
-    assert operator_from_token("s3cret", "sam|1|" + chr(233) * 3) is None
+def test_a_non_ascii_cookie_is_rejected_not_a_crash(harness: Harness) -> None:
+    # Browsers can send latin-1 cookie bytes; they must be a 401, never a 500.
+    raw = f"{COOKIE}=".encode() + bytes([233, 233, 233])
+    assert harness.client.get("/ops/me", headers={"cookie": raw}).status_code == 401  # type: ignore[dict-item]
 
 
 def test_the_session_cookie_is_secure_when_the_console_is_served_over_https(
     harness: Harness,
 ) -> None:
     # The harness web app URL is https (as behind a TLS-terminating proxy).
-    resp = harness.client.post("/ops/login", json={"name": "sam", "secret": CONSOLE_SECRET})
+    login = {"username": AGENT_USER, "password": AGENT_PASSWORD}
+    resp = harness.client.post("/ops/login", json=login)
     assert "Secure" in resp.headers["set-cookie"]
 
 
@@ -206,7 +207,7 @@ def test_a_bad_channel_config_is_a_503_not_a_500(tmp_path: object) -> None:
     resp = TestClient(app).post(
         "/channels/email/inbound",
         json={"from": "a@b.example", "text": "hi", "message_id": "<x@y>"},
-        headers={"x-baton-webhook-secret": "email-test-secret"},
+        headers=EMAIL_HEADERS,
     )
     assert resp.status_code == 503
     assert "RESEND_API_KEY" in resp.json()["detail"]

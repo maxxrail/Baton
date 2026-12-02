@@ -77,3 +77,11 @@ cases:
   - name: no rubric yet means no rubric rules
     record: {status: resolved, det.guardrail_blocks: 0, det.tool_errors: 0}
     fires: []
+
+  - name: a suspected prompt injection
+    record: {status: resolved, det.injection_suspected: true, det.guardrail_blocks: 0}
+    fires: [prompt_injection]
+
+  - name: no injection suspected
+    record: {status: resolved, det.injection_suspected: false}
+    fires: []

@@ -1,6 +1,7 @@
 """Operator endpoints for the console (`/ops/...`) and its live inbox socket (`/ws/ops`).
 
-- `POST /ops/login` `{name, secret}` sets the session cookie; `POST /ops/logout`; `GET /ops/me`
+- `POST /ops/login` `{username, password}` sets the session cookie; `POST /ops/logout`;
+  `GET /ops/me` -> `{name, role}` (see `baton.api.auth`)
 - `GET /ops/conversations?status=&channel=&limit=` the inbox, most recently updated first
 - `POST /ops/conversations/{id}/takeover` the operator owns the conversation; the agent stops
 - `POST /ops/conversations/{id}/reply` `{text}` sent as `human_agent` through the original
@@ -26,15 +27,16 @@ from starlette.concurrency import run_in_threadpool
 
 from baton.api.auth import (
     COOKIE,
-    SESSION_TTL_S,
+    CurrentPrincipal,
     Operator,
+    authenticate_user,
     cookie_secure,
-    secret_matches,
-    session_token,
-    valid_name,
+    end_session,
+    start_session,
     websocket_operator,
 )
 from baton.api.deps import ServiceDep, SessionsDep
+from baton.api.limits import LOGIN_ATTEMPTS, LOGIN_WINDOW_S, RateLimiter, client_ip, too_many
 from baton.channels.events import INBOX, EventHub
 from baton.config import Settings
 from baton.db.models import Conversation, Message, MessageRole
@@ -49,16 +51,18 @@ router = APIRouter(prefix="/ops", tags=["console"])
 socket_router = APIRouter(tags=["console"])
 
 CLOSE_UNAUTHORIZED = 4401
+SESSION_RECHECK_S = 30.0  # how often a live inbox socket re-validates its session
 PREVIEW_CHARS = 140
 
 
 class LoginIn(BaseModel):
-    name: str = Field(min_length=1, max_length=40)
-    secret: str = Field(min_length=1, max_length=500)
+    username: str = Field(min_length=1, max_length=40)
+    password: str = Field(min_length=1, max_length=256)
 
 
 class MeOut(BaseModel):
     name: str
+    role: str
 
 
 class InboxItem(BaseModel):
@@ -96,23 +100,26 @@ class StateOut(BaseModel):
 
 
 @router.post("/login", status_code=204)
-def login(body: LoginIn, request: Request, response: Response) -> None:
+def login(body: LoginIn, request: Request, response: Response, sessions: SessionsDep) -> None:
+    """Attempts are limited per client IP and per username (counted before the password is
+    checked, so parallel guesses can't slip through between a check and a count)."""
     settings: Settings = request.app.state.settings
-    secret = (
-        settings.baton_console_secret.get_secret_value() if settings.baton_console_secret else ""
-    )
-    if not secret:
-        raise HTTPException(
-            status_code=503, detail="set BATON_CONSOLE_SECRET to enable the console"
-        )
-    if not valid_name(body.name):
-        raise HTTPException(status_code=422, detail="name: letters, digits, space, . _ - only")
-    if not secret_matches(secret, body.secret):
-        raise HTTPException(status_code=401, detail="wrong secret")
+    limiter: RateLimiter = request.app.state.login_limiter
+    username = body.username.strip()
+    for key in (f"ip:{client_ip(settings, request)}", f"user:{username.lower()}"):
+        wait = limiter.hit(key, LOGIN_ATTEMPTS, LOGIN_WINDOW_S)
+        if wait is not None:
+            raise too_many("login", wait)
+    with sessions() as session:
+        user = authenticate_user(session, username, body.password)
+        if user is None:
+            raise HTTPException(status_code=401, detail="wrong username or password")
+        token = start_session(session, user, settings.baton_session_hours)
+        session.commit()
     response.set_cookie(
         COOKIE,
-        session_token(secret, body.name),
-        max_age=SESSION_TTL_S,
+        token,
+        max_age=settings.baton_session_hours * 3600,
         httponly=True,
         samesite="strict",
         secure=cookie_secure(settings, request.url.scheme),
@@ -120,13 +127,18 @@ def login(body: LoginIn, request: Request, response: Response) -> None:
 
 
 @router.post("/logout", status_code=204)
-def logout(response: Response) -> None:
+def logout(request: Request, response: Response, sessions: SessionsDep) -> None:
+    token = request.cookies.get(COOKIE)
+    if token:
+        with sessions() as session:
+            end_session(session, token)
+            session.commit()
     response.delete_cookie(COOKIE)
 
 
 @router.get("/me")
-def me(operator: Operator) -> MeOut:
-    return MeOut(name=operator)
+def me(principal: CurrentPrincipal) -> MeOut:
+    return MeOut(name=principal.name, role=principal.role.value)
 
 
 Status = Literal["open", "escalated", "resolved"]
@@ -250,7 +262,13 @@ async def inbox_socket(websocket: WebSocket) -> None:
     task = asyncio.create_task(pump())
     try:
         while True:  # the console sends nothing; this notices the disconnect
-            await websocket.receive_text()
+            try:
+                await asyncio.wait_for(websocket.receive_text(), SESSION_RECHECK_S)
+            except TimeoutError:
+                # Logout, a disabled user or a new password must also end a live inbox.
+                if await run_in_threadpool(websocket_operator, websocket) is None:
+                    await websocket.close(code=CLOSE_UNAUTHORIZED, reason="session ended")
+                    break
     except WebSocketDisconnect:
         pass
     finally:

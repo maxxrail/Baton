@@ -7,13 +7,14 @@ import pytest
 
 from baton.channels.cli import main, render_trace, run_chat
 from baton.runtime.agent import Agent
+from tests.dbutil import database_url
 from tests.runtime.support import ScriptedLLM, call, say
 
 
 def test_fake_llm_exits_with_a_clear_message(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'x.db').as_posix()}")
+    monkeypatch.setenv("DATABASE_URL", database_url(tmp_path, "x.db"))
     assert main([]) == 2
     err = capsys.readouterr().err
     assert "ANTHROPIC_API_KEY" in err

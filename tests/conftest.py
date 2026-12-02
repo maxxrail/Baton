@@ -4,6 +4,7 @@ Tests must run offline: any socket connection to a non-loopback address fails lo
 the LLM is forced to the fake so a developer's real key in `.env` is never used.
 """
 
+import os
 import socket
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -22,6 +23,9 @@ from baton.tools.client import CommerceClient
 from mock_commerce.app import create_app as create_mock_commerce
 from mock_commerce.db import make_session_factory as make_mc_session_factory
 from tests.kb_support import KB_DIR, make_kb_sessions
+
+# No OpenTelemetry exporter in tests (set before any Settings is built, including at import).
+os.environ["OTEL_TRACES_EXPORTER"] = "none"
 
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 _real_connect = socket.socket.connect
@@ -100,3 +104,10 @@ def retriever(kb_sessions: sessionmaker[Session]) -> Retriever:
 @pytest.fixture(scope="session")
 def knowledge(kb_sessions: sessionmaker[Session]) -> KnowledgeBase:
     return KnowledgeBase(kb_sessions, HashingEmbedder())
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """Drop the per-test Postgres schemas (no-op on SQLite)."""
+    from tests.dbutil import drop_schemas
+
+    drop_schemas()
