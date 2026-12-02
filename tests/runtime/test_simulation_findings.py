@@ -11,7 +11,15 @@ from baton.runtime.agent import ESCALATION_REPLY, Agent
 from baton.runtime.guardrails import wants_human
 from baton.runtime.language import detect_language, localize
 from baton.runtime.state import ConversationState
-from tests.runtime.support import ScriptedLLM, advance, call, say
+from tests.runtime.support import (
+    ScriptedLLM,
+    advance,
+    call,
+    decisions,
+    say,
+    state_of,
+    traces_of,
+)
 
 
 @pytest.mark.parametrize(
@@ -128,7 +136,7 @@ def test_grounding_evidence_includes_the_procedures_steps(agent: Agent) -> None:
     )
     evidence = agent._evidence(turn)  # type: ignore[arg-type]
     procedure = next(e for e in evidence if e.source == "procedure")
-    assert "label is emailed" in procedure.text
+    assert "label and instructions are emailed" in procedure.text
     assert "Returns are accepted within 30 days of delivery." in procedure.text
 
 
@@ -142,9 +150,45 @@ def test_grounding_evidence_includes_the_procedures_steps(agent: Agent) -> None:
         ("one more q", False),
         ("thanks! where is my other order?", False),
         ("I want to cancel my tyre order", False),  # "ty" inside a word doesn't count
+        ("thanks, my zip is 98101", False),  # data for the agent, not a goodbye
+        ("thank you! it's ava.thompson@example.com", False),
+        ("thanks, that's all for NW-10004", False),
+        ("Great, thanks! $75 before tax, that's all I needed to know.", True),
+        ("That's clear, thanks! 30 days and a $6.95 fee. That's all I needed.", True),
     ],
 )
 def test_is_closing(text: str, closing: bool) -> None:
     from baton.runtime.guardrails import is_closing
 
     assert is_closing(text) is closing
+
+
+def test_a_goodbye_resolves_an_open_conversation_the_model_left_open(
+    agent: Agent, llm: ScriptedLLM, sessions: sessionmaker[Session]
+) -> None:
+    """Found by simulation (9 of 21 failures): the job was done, the customer said "thanks,
+    that's all", the model said goodbye without RESOLVE and the conversation stayed open."""
+    cid = agent.start_conversation("web")
+    llm.route_to = "refund_request"
+    llm.push(say("I can check that. What's the email on your account?"))
+    agent.handle_turn(cid, "did my refund on NW-10004 go through")
+    llm.push(say("You're welcome, Liam. Have a great day."))
+    reply = agent.handle_turn(cid, "That covers it, thank you. Appreciate the help.")
+
+    assert reply.status == "resolved"
+    state = state_of(sessions, cid)
+    assert state.aop_id is None
+    assert ("closing", "allow") in decisions(traces_of(sessions, cid)[-1])
+
+
+def test_a_thank_you_that_carries_a_request_does_not_resolve(
+    agent: Agent, llm: ScriptedLLM, sessions: sessionmaker[Session]
+) -> None:
+    cid = agent.start_conversation("web")
+    llm.route_to = "return_item"
+    llm.push(say("Sure. What's the email on your account?"))
+    agent.handle_turn(cid, "I want to return my mugs")
+    llm.push(say("Thanks. And the ZIP on the order?"))
+    reply = agent.handle_turn(cid, "thanks, it's ava.thompson@example.com")
+    assert reply.status == "open"
+    assert state_of(sessions, cid).aop_id == "return_item"

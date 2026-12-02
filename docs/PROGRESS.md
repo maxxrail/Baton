@@ -10,7 +10,7 @@ Claude Code updates this file at the end of every part.
 | 02 | done | 2026-11-23 | Tools over HTTP (scoped to the verified customer), conversation state, agent loop with step validation, code guardrails, escalation + handoff, per-turn traces, conversations API, `baton-chat --trace` |
 | 03 | done | 2026-11-24 | 28 KB articles (2 deliberate conflicts), heading-aware chunking, incremental ingest, hybrid BM25+cosine RRF retrieval with newer-wins and coverage-based abstention, optional LLM reranker, `search_knowledge` on every step, grounding guardrail (fails closed), `[kb:id]` citations + channel renderer, retrieval eval (recall@5 0.969) |
 | 04 | done | 2026-11-24 | Channel adapters (web/email/SMS), one `ConversationService` path, WebSocket chat + typing activity, email threading + quote stripping, Twilio signature + STOP/HELP, human take over / reply / hand back, console API + shared-secret auth, React widget + embed + console (inbox, traces, AOPs), `simulate_inbound` |
-| 05 | done | 2026-12-01 | Suite format + 49 live scenarios, seed fixtures, persona player, simulator with per-run store reset, code-graded checks + LLM judge (fails closed), 20-transcript calibration set, pass^k/latency/cost metrics, offline HTML report, `compare`, `generate`, `baton-sim` CLI, scripted CI suite + gate, manual live workflow, console Simulations page. Live: judge 95.6% agreement; baseline pass^k 49.0%; after fixes 89.2% on the 37 complete scenarios; full run on the merged agent 71.4% pass^k / 85.7% pass rate, live gate 0.60 / 0.80 |
+| 05 | done | 2026-12-01 | Suite format + 49 live scenarios, seed fixtures, persona player, simulator with per-run store reset, code-graded checks + LLM judge (fails closed), 20-transcript calibration set, pass^k/latency/cost metrics, offline HTML report, `compare`, `generate`, `baton-sim` CLI, scripted CI suite + gate, manual live workflow, console Simulations page. Live: judge 95.6% agreement; baseline pass^k 49.0%; after fixes 89.2% on the 37 complete scenarios; full run on the merged agent 71.4% / 85.7%; after the fix round 75.5% pass^k / 88.4% pass rate, live gate 0.65 / 0.82 |
 | 06 | not started | | |
 | 07 | not started | | |
 | 08 | not started | | |
@@ -150,6 +150,14 @@ Claude Code updates this file at the end of every part.
 - Harness fix: the persona model sometimes leaked its reasoning (`...</thinking>`) into the customer message; `persona.strip_reasoning` drops it from what is sent and from the persona's history. Test added.
 - No agent changes in this PR, so the gate describes the code it was measured on. The fixes are queued in EVAL_REPORT section 8.
 
+## Part 05 — fix round (follow-up PR, branch `part-05-fix-round`)
+- **Non-receipt guardrail** (`guardrails.check_non_receipt_refund`): a refund on a delivered order is escalated for a carrier claim when the customer said it never arrived. The claim is read from customer messages only.
+- **A goodbye resolves** (`Agent._is_goodbye`): a closing message on a turn with no store tool, no step move and no handoff resolves the conversation and ends the procedure. `is_closing` rejects data (email, order number, 5+ digits).
+- **`switch_procedure` takes `to`**: re-routing a return asked for as a refund picked the refund procedure again, so `refund_request` step 3 never reached the return procedure. A named procedure is switched to directly.
+- AOPs: `return_item` v3 (exchange fee waiver, damaged items), `refund_request` v3 (names `return_item`), `change_address` v2 (redirect wording).
+- Harness: `baton-sim` stops on the first account error and exits 2 (`llm.is_account_error`, `SimAbortedError`).
+- Live: full run `sim-20261201-225408` 75.5% pass^k / 88.4% (was 71.4% / 85.7%); targeted re-run of the 23 return/refund/KB scenarios after the second commit 19/23 (was 16/23 in both earlier runs). Gate raised to 0.65 / 0.82. Spent $26.58 on live runs in this round. Details: EVAL_REPORT section 8.
+
 ## Decisions
 - 2026-11-23 — Default model `claude-sonnet-5-5` — the part asks for "a current Claude Sonnet model"; override with `BATON_MODEL`.
 - 2026-11-23 — `AnthropicClient` ignores `temperature` — the current Claude API rejects sampling parameters (SDK 2.x doesn't accept them). The `LLMClient.complete` signature keeps `temperature` as the part specifies, documented as a hint.
@@ -279,9 +287,12 @@ Claude Code updates this file at the end of every part.
 - (Part 04) `channels/service.py` (~500 lines) mixes threading, delivery, opt-out and the human side; the reviewer suggested splitting out email/SMS threading. Left as one readable module for now.
 - (Part 04) Vitest covers rendering (markdown, citations, trace panel, widget helpers). The widget's socket/reconnect logic and the console's live refresh are exercised by the Python WebSocket tests and the live check, not by browser tests (Playwright would be the next step).
 - (Part 05) **12 scenarios to re-run.** *(Resolved: re-run plus a full run on the merged agent, `sim-20261201-221311`; `live` gate set from it.)*
-- (Part 05 gate) **Fix round queued, not done** (EVAL_REPORT section 8). In priority order: a code guardrail so "delivered but never arrived" can't be refunded instantly (carrier claim instead); runtime `RESOLVE` on a goodbye (9 of 21 failures); `return_item` v3 for exchange fee waivers and damaged items under $25; the redirect wording. Each needs a full live run (about $18) to measure.
+- (Part 05 gate) **Fix round queued, not done** *(Done in the fix round; see EVAL_REPORT section 8.)*
 - (Part 05 gate) The full run had 9 goodbye-without-resolve failures, against 2 in the previous run. It's unclear whether that's noise or the final Part 05 commit's `ESCALATE` wording; telling them apart needs an A/B run.
-- (Part 05 gate) When the API credit runs out, `baton-sim run` keeps starting every remaining conversation, then exits 0 with a 0% report (seen once). It should stop on the first billing or auth error and exit non-zero.
+- (Part 05 gate) When the API credit runs out, `baton-sim run` keeps starting every remaining conversation, then exits 0 with a 0% report (seen once). It should stop on the first billing or auth error and exit non-zero. *(Resolved in the fix round: stops and exits 2.)*
+- (Part 05 fix round) **No full run of the final code** (`c44c9e0`). The headline 75.5% is from `18f3760`. The later commit was measured on the 23 scenarios it touches (19/23). Swapping that into the full run gives an estimated 81.6%, but that's two runs combined, not one measurement.
+- (Part 05 fix round) The non-receipt guardrail never had to block in a live run (the agent escalated correctly every time), so live evidence for it is 11 correct allows only. The block path is proven by tests.
+- (Part 05 fix round) Still open, in EVAL_REPORT section 9: a refund on top of an open return (bounded by the balance cap, but it pays twice); goodbyes after a read-only tool call or longer than 25 words; the model narrating "Step 3 says..." in English inside a Spanish reply.
 - (Part 05 gate) The judge returned malformed output on 2 of about 300 judged criteria; both failed closed. The agent's replies in that conversation were correct.
 - (Part 05) Judge calibration (95.6%, then 100%) was tuned on its only labelled set; a held-out set is needed for an unbiased number.
 - (Part 05) Still flaky after the fixes (2/3 or 1/3): `kb_free_shipping_threshold`, `address_shipped_wants_redirect`, `wismo_delivered_not_received`, `wismo_cancelled_order` (see EVAL_REPORT section 7).

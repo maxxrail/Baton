@@ -51,6 +51,14 @@ _STOP_REASONS: dict[str, StopReason] = {
 }
 
 
+def is_account_error(exc: BaseException) -> bool:
+    """The API refused the account itself (bad key, no access, no credit), so every later call
+    will fail the same way. Callers running many calls (simulations) should stop, not retry."""
+    if isinstance(exc, anthropic.AuthenticationError | anthropic.PermissionDeniedError):
+        return True
+    return isinstance(exc, anthropic.BadRequestError) and "credit balance" in str(exc).lower()
+
+
 class AnthropicClient:
     """Calls Claude through `client.beta.messages.create`.
 

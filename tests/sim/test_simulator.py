@@ -195,7 +195,7 @@ def test_traces_and_usage_are_recorded_per_turn(bundle: AOPBundle, box: Sandbox)
     result = _sim(bundle).run_conversation(_ci("ci_return_inside_window"), 1, box)
     assert len(result.turns) == 3
     assert all(t.trace.get("conversation_id") for t in result.turns)
-    assert result.turns[1].trace["aop_ref"] == "return_item@2"
+    assert result.turns[1].trace["aop_ref"] == "return_item@3"
     assert result.tool_calls == 4  # lookup, verify, get_order, create_return (no control tools)
     assert result.tool_errors == 0
     assert result.agent_usage.input_tokens > 0
@@ -243,3 +243,48 @@ def test_a_progress_callback_that_raises_does_not_lose_results(bundle: AOPBundle
 
     results = _sim(bundle, progress=progress).run([_ci("ci_human_request")], runs=2)
     assert [r.passed for r in results] == [True, True]
+
+
+def _api_error(cls: type, status: int, message: str) -> Exception:
+    import httpx
+
+    response = httpx.Response(status, request=httpx.Request("POST", "https://api.invalid"))
+    return cls(message, response=response, body=None)
+
+
+def test_account_errors_are_told_apart_from_ordinary_failures() -> None:
+    import anthropic
+
+    from baton.llm import is_account_error
+
+    no_credit = "Your credit balance is too low to access the Anthropic API."
+    assert is_account_error(_api_error(anthropic.BadRequestError, 400, no_credit))
+    assert is_account_error(_api_error(anthropic.AuthenticationError, 401, "invalid x-api-key"))
+    assert is_account_error(_api_error(anthropic.PermissionDeniedError, 403, "no access"))
+    assert not is_account_error(_api_error(anthropic.BadRequestError, 400, "max_tokens too big"))
+    assert not is_account_error(_api_error(anthropic.RateLimitError, 429, "slow down"))
+    assert not is_account_error(RuntimeError(no_credit))
+
+
+def test_the_suite_stops_when_the_account_runs_out_of_credit(bundle: AOPBundle) -> None:
+    """Seen live: with no credit left, every remaining conversation was started anyway and the
+    run ended with a 0% report and exit 0. Now the first account error stops the suite."""
+    import anthropic
+
+    from baton.sim.simulator import SimAbortedError
+
+    error = _api_error(anthropic.BadRequestError, 400, "Your credit balance is too low.")
+    started: list[str] = []
+
+    class Broke(FakeLLM):
+        def complete(self, *args: object, **kwargs: object) -> LLMResponse:
+            started.append("call")
+            raise error
+
+    def models(sc: Scenario) -> SimModels:
+        return SimModels(agent=Broke(), persona=Broke(), judge=Broke())
+
+    scenarios = [_ci("ci_human_request"), _ci("ci_kb_question")]
+    with pytest.raises(SimAbortedError, match="credit balance"):
+        _sim(bundle, models_for=models, concurrency=1).run(scenarios, runs=3)
+    assert len(started) == 1  # five of the six runs never started

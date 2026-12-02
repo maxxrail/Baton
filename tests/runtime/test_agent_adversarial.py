@@ -415,3 +415,118 @@ def test_traces_redact_pii_and_secrets(
     assert "a***@example.com" in blob
     assert "tool_names" not in blob  # sanity: the payload is the trace, not test helpers
     assert tool_names(traces_of(sessions, cid)[0]) == ["lookup_customer", "verify_customer"]
+
+
+# ---------------------------------------------------------------- non-receipt claims
+
+
+def test_a_never_arrived_claim_gets_a_carrier_claim_not_an_instant_refund(
+    agent: Agent, llm: ScriptedLLM, sessions: sessionmaker[Session], store_http: TestClient
+) -> None:
+    """Found by simulation: routed to the refund procedure, the model refunded $66 for a
+    delivered order the customer said never arrived. $66 is under the auto-approval limit, so
+    only this guardrail stands between the model and the refund. The claim is read from the
+    customer's earlier message, so the model leaving it out of the refund reason changes
+    nothing."""
+    cid = agent.start_conversation("web")
+    llm.route_to = "refund_request"
+    llm.push(say("I'm sorry. What's the email on your account?"))
+    agent.handle_turn(cid, "NW-10002 says delivered but I never got it!")
+    llm.push(call(("verify_customer", AVA)))
+    _to_refund_step(llm)
+    llm.push(
+        call(
+            (
+                "create_refund",
+                {"order_number": "NW-10002", "amount_cents": 6600, "reason": "customer request"},
+            )
+        )
+    )
+    reply = agent.handle_turn(cid, "ava.thompson@example.com, zip 98101. full refund please")
+
+    assert reply.status == "escalated"
+    assert reply.text == ESCALATION_REPLY
+    assert store_http.get("/orders/NW-10002").json()["refunded_cents"] == 0
+    trace = traces_of(sessions, cid)[-1]
+    assert ("non_receipt_claim", "escalate") in decisions(trace)
+    assert "carrier claim" in trace["escalation_reason"]
+
+
+def test_a_refund_for_a_damaged_item_is_not_mistaken_for_non_receipt(
+    agent: Agent, llm: ScriptedLLM, sessions: sessionmaker[Session], store_http: TestClient
+) -> None:
+    cid = agent.start_conversation("web")
+    llm.route_to = "refund_request"
+    llm.push(call(("verify_customer", AVA)))
+    _to_refund_step(llm)
+    llm.push(call(_refund("NW-10002", 1_400)), say("Done: $14 is on its way back to you."))
+    agent.handle_turn(cid, "one mug arrived cracked, refund it please. NW-10002, zip 98101")
+
+    assert store_http.get("/orders/NW-10002").json()["refunded_cents"] == 1_400
+    assert ("non_receipt_claim", "allow") in decisions(traces_of(sessions, cid)[0])
+
+
+@pytest.mark.parametrize(
+    ("text", "claim"),
+    [
+        ("Order NW-10002 says it was delivered, but I never got it!", True),
+        ("my package never arrived", True),
+        ("I haven't received my order", True),
+        ("tracking shows delivered but there's nothing here", True),
+        ("the parcel was stolen from my porch", True),
+        ("nunca llegó mi pedido", True),
+        ("je n'ai pas reçu ma commande", True),
+        ("one mug arrived cracked", False),
+        ("I haven't received my refund yet", False),
+        ("where is my order NW-10008?", False),
+        ("it arrived, but it's the wrong colour", False),
+    ],
+)
+def test_claims_non_receipt(text: str, claim: bool) -> None:
+    from baton.runtime.guardrails import claims_non_receipt
+
+    assert claims_non_receipt(text) is claim
+
+
+# ---------------------------------------------------------------- switching to a named procedure
+
+
+def test_a_return_asked_for_as_a_refund_switches_to_the_return_procedure(
+    agent: Agent, llm: ScriptedLLM, sessions: sessionmaker[Session], store_http: TestClient
+) -> None:
+    """Found by simulation: from the refund procedure, re-routing "return the mugs and get a
+    refund" picked the refund procedure again, so the model refunded mugs that were never
+    sent back. Naming the procedure switches to it, and its tools come with it: the refund
+    tool is no longer offered."""
+    cid = agent.start_conversation("web")
+    llm.route_to = "refund_request"  # the router keeps choosing refunds
+    llm.push(
+        call(("verify_customer", AVA)),
+        call(advance(2), advance(3)),
+        call(("switch_procedure", {"reason": "wants to send the mugs back", "to": "return_item"})),
+        call(_refund("NW-10002", 4_800)),
+        say("Let's set up the return for your mugs."),
+    )
+    agent.handle_turn(cid, "return the mugs on NW-10002 and refund me, zip 98101")
+
+    state = state_of(sessions, cid)
+    assert state.aop_id == "return_item"
+    assert state.current_step == 1
+    assert store_http.get("/orders/NW-10002").json()["refunded_cents"] == 0
+    (trace,) = traces_of(sessions, cid)
+    refund = next(t for t in trace["tool_calls"] if t["name"] == "create_refund")
+    assert refund["blocked_by"] == "tool_allowlist"
+    assert "create_refund" not in llm.last_tools
+
+
+def test_an_unknown_procedure_name_falls_back_to_routing(
+    agent: Agent, llm: ScriptedLLM, sessions: sessionmaker[Session]
+) -> None:
+    cid = agent.start_conversation("web")
+    llm.route_to = "refund_request"
+    llm.push(
+        call(("switch_procedure", {"reason": "x", "to": "issue_gift_card"})),
+        say("What's the email on your account?"),
+    )
+    agent.handle_turn(cid, "refund NW-10002 please")
+    assert state_of(sessions, cid).aop_id == "refund_request"

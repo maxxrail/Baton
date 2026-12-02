@@ -81,6 +81,7 @@ from baton.runtime.guardrails import (
     OrderBalance,
     ReplyContext,
     allowed_tools,
+    check_non_receipt_refund,
     check_progress,
     check_refund,
     check_reply,
@@ -301,8 +302,9 @@ class _MeteredLLM:
         )
 
 
-def _control_tools(aop: CompiledAOP, step: CompiledStep) -> list[ToolSpec]:
+def _control_tools(aop: CompiledAOP, step: CompiledStep, bundle: AOPBundle) -> list[ToolSpec]:
     exits = [target_label(t.target) for t in step.transitions]
+    others = sorted(a for a in bundle.aops if a != aop.id)
     return [
         ToolSpec(
             name=ADVANCE_TOOL,
@@ -325,12 +327,16 @@ def _control_tools(aop: CompiledAOP, step: CompiledStep) -> list[ToolSpec]:
         ToolSpec(
             name=SWITCH_TOOL,
             description=(
-                f"The customer now wants something '{aop.name}' doesn't cover. The system "
-                "re-routes their latest message to the right procedure."
+                f"The customer now wants something '{aop.name}' doesn't cover. Name the "
+                "procedure in `to` when you know it (a step may tell you which); otherwise "
+                "the system re-routes their latest message."
             ),
             input_schema={
                 "type": "object",
-                "properties": {"reason": {"type": "string"}},
+                "properties": {
+                    "reason": {"type": "string"},
+                    "to": {"type": "string", "enum": others},
+                },
                 "required": ["reason"],
             },
         ),
@@ -528,7 +534,6 @@ class Agent:
             trace_id, _ = self._save(turn, "", start, message_id=incoming_id)
             return AgentReply(text="", status=state.status, trace_id=trace_id, replied=False)
         else:
-            was_resolved = state.status == "resolved"
             state.status = "open"  # a resolved conversation reopens on a new request...
             try:
                 text = self._run(turn)
@@ -543,12 +548,15 @@ class Agent:
                 state.turns_without_progress = 0
             else:
                 state.turns_without_progress += 1
-            # ...but not on "thanks, that's all": a goodbye that started no procedure and
-            # handed nothing off leaves it resolved (found by simulation: goodbyes reopened
-            # finished conversations).
-            reopened = was_resolved and state.status == "open" and state.aop_id is None
-            if reopened and not turn.escalation and is_closing(turn.customer_message):
+            # ...but not on "thanks, that's all". A goodbye that ran no store tool, moved no
+            # step and handed nothing off resolves the conversation, whether it was resolved
+            # before or the model just didn't call RESOLVE (both found by simulation). Any new
+            # message reopens it, with verification kept.
+            if state.status == "open" and self._is_goodbye(turn):
+                state.end_procedure()
                 state.status = "resolved"
+                reason = "the customer said goodbye and the turn did nothing else"
+                self._record(turn, _decision("closing", "allow", reason))
             # Runtime-written sentences (escalation, hedge, fallback) in the customer's language.
             text = localize(text, detect_language(turn.customer_text))
 
@@ -561,6 +569,15 @@ class Agent:
             trace_id=trace_id,
             citations=cited,
             message_id=reply_id,
+        )
+
+    @staticmethod
+    def _is_goodbye(turn: _Turn) -> bool:
+        return (
+            turn.escalation is None
+            and turn.store_calls == 0
+            and not turn.progress
+            and is_closing(turn.customer_message)
         )
 
     def _run(self, turn: _Turn) -> str:
@@ -601,7 +618,7 @@ class Agent:
             specs: list[ToolSpec] = []
             if aop is not None and step is not None and turn.escalation is None:
                 specs = [self.registry.get(n).to_llm_spec() for n in self._allowed(aop, step)]
-                specs += _control_tools(aop, step)
+                specs += _control_tools(aop, step, self.bundle)
             turn.llm.purpose = "agent"
             resp = self._call_model(turn, self._system(turn.state, step), specs)
             turn.messages.append(resp.as_assistant_msg())
@@ -759,6 +776,11 @@ class Agent:
         balance = None
         if isinstance(lookup.output, s.Order):
             balance = OrderBalance(lookup.output.refundable_cents, lookup.output.refunded_cents)
+            delivered = lookup.output.status == "delivered"
+            claim = check_non_receipt_refund(delivered, turn.customer_text)
+            if claim.action != "allow":
+                return claim  # recorded by the caller, with the blocked call
+            self._record(turn, claim)
         decision = check_refund(args.amount_cents, balance, turn.state, self.config)
         if decision.action == "allow":
             self._record(turn, decision)
@@ -905,7 +927,18 @@ class Agent:
             return self._blocked_call(turn, call, decision)
         turn.switched = True
         before = turn.state.aop_ref
-        changed = self._route(turn)
+        # Found by simulation: re-routing "return the mugs and get a refund" from the refund
+        # procedure picked the refund procedure again, so "switch to the return procedure"
+        # (refund_request step 3) never happened and the model refunded unreturned items.
+        # A named procedure is switched to directly; it brings its own guardrails with it.
+        to = call.input.get("to")
+        if isinstance(to, str) and to in self.bundle.aops and to != turn.state.aop_id:
+            target = self.bundle.get(to)
+            turn.state.start_procedure(target.id, target.version)
+            self._note_aop(turn)
+            changed = True
+        else:
+            changed = self._route(turn)
         turn.trace.tool_calls.append(ToolCallTrace(name=call.name, args=call.input, ok=True))
         if changed:
             message = f"Switched from {before} to {turn.state.aop_ref}; now on step 1."

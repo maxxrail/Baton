@@ -19,9 +19,9 @@ sims:
   gates:
     # The offline suite is deterministic: anything below 100% is a real regression.
     scripted: {pass_k_min: 1.0, pass_rate_min: 1.0}
-    # The real-LLM suite (manual workflow). Measured on the merged agent (sim-20261201-221311,
-    # 49 scenarios x 3): pass^k 0.714, pass rate 0.857. Gates sit below that by the run-to-run
-    # noise (pass^k SD ~6.5 points at 49 scenarios; the same 14 scenarios scored 78.6% and 57.1%
-    # an hour apart), so a failure means a real drop, not a bad roll. Raise as fixes land.
-    live: {pass_k_min: 0.60, pass_rate_min: 0.80}
+    # The real-LLM suite (manual workflow). Full runs: 0.714 / 0.857 (sim-20261201-221311),
+    # then 0.755 / 0.884 after the fix round (sim-20261201-225408). Gates sit below the latest
+    # by the run-to-run noise (pass^k SD ~6.5 points at 49 scenarios; the same 14 scenarios
+    # scored 78.6% and 57.1% an hour apart), so a failure means a real drop, not a bad roll.
+    live: {pass_k_min: 0.65, pass_rate_min: 0.82}
   judge_agreement_min: 0.85

@@ -121,7 +121,7 @@ def _break_return_item(aops: Path) -> None:
     """Remove the create_return tool from the return procedure: the step can no longer run it."""
     path = aops / "return_item.md"
     text = path.read_text(encoding="utf-8")
-    broken = text.replace("Create the return with @create_return.", "Create the return.")
+    broken = text.replace("Create the return with @create_return,", "Create the return,")
     assert broken != text
     path.write_text(broken, encoding="utf-8")
 
