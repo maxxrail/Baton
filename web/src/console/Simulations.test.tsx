@@ -109,3 +109,13 @@ describe("Simulations", () => {
     expect(tabFromPath("/console/nonsense")).toBe("inbox");
   });
 });
+
+describe("Simulations for an agent", () => {
+  it("disables rerun, since only admins may spend on the real model", () => {
+    render(<RunDetail run={run} rerun={idle} onRerun={() => undefined} canRerun={false} />);
+    for (const button of screen.getAllByText("Rerun")) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+      expect(button.getAttribute("title")).toContain("Only admins");
+    }
+  });
+});

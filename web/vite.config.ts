@@ -1,14 +1,13 @@
-/// <reference types="vitest" />
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 
 // The Baton API. scripts/dev.py sets BATON_API_URL when it runs the API on another port.
 const api = process.env.BATON_API_URL ?? "http://localhost:8000";
 
 // Everything the browser asks the API for goes through Vite's proxy, so the widget, the
 // console and the API share one origin (cookies and WebSockets just work, no CORS).
-const proxied = ["/conversations", "/aops", "/ops", "/channels", "/watchtower", "/insights", "/healthz"];
+const proxied = ["/conversations", "/aops", "/ops", "/channels", "/watchtower", "/insights", "/healthz", "/readyz", "/metrics"];
 
 export default defineConfig({
   plugins: [react()],

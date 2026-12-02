@@ -9,11 +9,13 @@
 
 SMS is signed with TWILIO_AUTH_TOKEN (or the dev default `scripts.dev` uses), over the URL
 the API will see (BATON_PUBLIC_URL if set), so it passes the same signature check as Twilio.
-Email carries EMAIL_WEBHOOK_SECRET. Then it waits for the agent's reply and prints it: the
+Email (and reading the reply back) uses an API key: $BATON_API_KEY, or the dev key
+`scripts.dev` creates on a local database. Then it waits for the agent's reply and prints it: the
 reply itself goes out through the configured sender (printed by the API in dev).
 """
 
 import argparse
+import os
 import sys
 import time
 import uuid
@@ -23,12 +25,7 @@ import httpx
 from baton.channels.sms import normalize_phone, twilio_signature
 from baton.config import Settings
 from baton.runtime.redact import redact
-from scripts.dev import (
-    BATON_PORT,
-    DEV_CONSOLE_SECRET,
-    DEV_EMAIL_SECRET,
-    DEV_TWILIO_TOKEN,
-)
+from scripts.dev import BATON_PORT, DEV_API_KEY, DEV_TWILIO_TOKEN
 
 REPLY_ROLES = {"agent", "human_agent"}
 
@@ -68,15 +65,16 @@ def send_email(
     }
     if in_reply_to:
         payload["in_reply_to"] = in_reply_to
-    secret = _secret(settings.email_webhook_secret, DEV_EMAIL_SECRET)
-    return client.post(
-        "/channels/email/inbound", json=payload, headers={"X-Baton-Webhook-Secret": secret}
-    )
+    return client.post("/channels/email/inbound", json=payload, headers=_ops_headers(settings))
+
+
+def api_key() -> str:
+    return os.environ.get("BATON_API_KEY") or DEV_API_KEY
 
 
 def _ops_headers(settings: Settings) -> dict[str, str]:
-    secret = _secret(settings.baton_console_secret, DEV_CONSOLE_SECRET)
-    return {"Authorization": f"Bearer {secret}"}
+    del settings
+    return {"Authorization": f"Bearer {api_key()}"}
 
 
 def last_message_id(client: httpx.Client, settings: Settings, contact: str) -> int:

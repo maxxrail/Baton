@@ -1,4 +1,5 @@
 import socket
+from pathlib import Path
 
 import pytest
 
@@ -30,18 +31,25 @@ def test_dev_secrets_only_fill_what_is_not_configured() -> None:
 
     bare = Settings(_env_file=None)  # type: ignore[call-arg]
     assert dev.dev_secrets(bare) == {
-        "BATON_CONSOLE_SECRET": dev.DEV_CONSOLE_SECRET,
         "TWILIO_AUTH_TOKEN": dev.DEV_TWILIO_TOKEN,
-        "EMAIL_WEBHOOK_SECRET": dev.DEV_EMAIL_SECRET,
         "BATON_LINK_SECRET": dev.DEV_LINK_SECRET,
     }
-    configured = Settings(  # type: ignore[call-arg]
-        _env_file=None, baton_console_secret="real", twilio_auth_token="real"
-    )
-    assert dev.dev_secrets(configured) == {
-        "EMAIL_WEBHOOK_SECRET": dev.DEV_EMAIL_SECRET,
-        "BATON_LINK_SECRET": dev.DEV_LINK_SECRET,
-    }
+    configured = Settings(_env_file=None, twilio_auth_token="real")  # type: ignore[call-arg]
+    assert dev.dev_secrets(configured) == {"BATON_LINK_SECRET": dev.DEV_LINK_SECRET}
+
+
+def test_dev_credentials_only_on_a_fresh_local_database(tmp_path: Path) -> None:
+    from baton.config import Settings
+    from baton.db import Base, make_engine
+
+    url = f"sqlite:///{(tmp_path / 'dev.db').as_posix()}"
+    Base.metadata.create_all(make_engine(url))
+    settings = Settings(_env_file=None, database_url=url)  # type: ignore[call-arg]
+    created = dev.ensure_dev_credentials(settings)
+    assert len(created) == 2
+    assert dev.ensure_dev_credentials(settings) == []  # idempotent
+    remote = Settings(_env_file=None, database_url="postgresql+psycopg://db/baton")  # type: ignore[call-arg]
+    assert dev.ensure_dev_credentials(remote) == []  # never on a shared database
 
 
 def test_vite_command_pins_the_port() -> None:

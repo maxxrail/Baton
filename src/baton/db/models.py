@@ -10,6 +10,8 @@ from datetime import UTC, date, datetime
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -304,7 +306,7 @@ class Flag(Base):
     evidence: Mapped[dict[str, object]] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String(16), default=FlagStatus.OPEN.value, index=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
-    reviewed_by: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    reviewed_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     exported_to: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
@@ -338,3 +340,65 @@ class ConversationTopic(Base):
         ForeignKey("conversations.id", ondelete="CASCADE"), index=True
     )
     cluster: Mapped[int] = mapped_column(Integer)
+
+
+# --------------------------------------------------------------------------- Part 07: auth, usage
+
+
+class UserRole(enum.StrEnum):
+    ADMIN = "admin"  # everything, plus users, API keys and paid actions (simulation reruns)
+    AGENT = "agent"  # the inbox, conversations, traces, Watchtower review, insights
+
+
+class User(Base):
+    """A console user. Passwords are argon2id hashes (`baton.api.passwords`)."""
+
+    __tablename__ = "users"
+    __table_args__ = (CheckConstraint(_in_check("role", UserRole), name="ck_users_role"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(40), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(16), default=UserRole.AGENT.value)
+    disabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class UserSession(Base):
+    """A console login. The cookie holds a random token; only its SHA-256 is stored, so a
+    database leak doesn't hand out live sessions. Logging out deletes the row."""
+
+    __tablename__ = "user_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
+
+
+class ApiKey(Base):
+    """A key for machine callers (channel webhooks, scripts). Shown once at creation; stored
+    as SHA-256 (the key is 32 random bytes, so a slow hash adds nothing). `scopes` lists what
+    it may do: `email` (the inbound email webhook), `ops` (operator APIs, as role `agent`)."""
+
+    __tablename__ = "api_keys"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(80))
+    prefix: Mapped[str] = mapped_column(String(16))  # shown in listings, e.g. "bk_3f9a1c"
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    scopes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_by: Mapped[str] = mapped_column(String(120))  # a user, or key:<name>
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class DailyUsage(Base):
+    """LLM tokens used per UTC day, against `DAILY_TOKEN_BUDGET` (`baton.runtime.budget`)."""
+
+    __tablename__ = "daily_usage"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    tokens: Mapped[int] = mapped_column(BigInteger, default=0)

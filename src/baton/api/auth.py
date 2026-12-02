@@ -1,81 +1,206 @@
-"""Operator auth for the console: one shared secret (`BATON_CONSOLE_SECRET`) until Part 07.
+"""Operator auth: console users with roles, session cookies, and API keys for machines.
 
-Two ways in:
+Users (`users` table) have an argon2id password hash and a role:
 
-- the console logs in with a name and the secret (`POST /ops/login`) and gets an HttpOnly,
-  SameSite=Strict session cookie `name|issued_at|hmac`. The HMAC is keyed with the secret, so
-  the cookie can't be forged, and changing the secret logs everyone out. Sessions last
-  `SESSION_TTL`. The cookie also authenticates the console's WebSocket, which can't send
-  headers from a browser.
-- scripts and curl send `Authorization: Bearer <secret>` and act as operator `api`.
+- `agent`: the inbox, conversations and traces, takeover/reply, Watchtower review, insights,
+  AOPs, simulation reports;
+- `admin`: all of that, plus managing users and API keys and anything that spends money
+  (re-running a simulation calls the LLM).
 
-With no secret configured, every operator endpoint answers 503: the console is closed, not
-open. Comparisons are constant-time.
+Logging in (`POST /ops/login {username, password}`) creates a `user_sessions` row and sets an
+HttpOnly, SameSite=Strict cookie holding a random 256-bit token. Only the token's SHA-256 is
+stored, so a copy of the database holds no live sessions. Logging out deletes the row, so a
+cookie can be revoked (unlike a signed cookie). Sessions expire after
+`BATON_SESSION_HOURS`. The cookie also authenticates the console's WebSockets.
+
+API keys (`api_keys` table) are for machines: `Authorization: Bearer bk_...`. Each key has
+scopes: `email` (the inbound email webhook), `ops` (operator APIs, acting as an `agent`),
+`admin` (acting as an `admin`). Keys are shown once when created (`baton-admin
+create-api-key`) and stored as SHA-256.
 
 Cookie-authenticated writes and the inbox WebSocket also check `Origin` against the web app
 and the API's own origin. SameSite=Strict stops other *sites*, but not other origins on the
 same site (another localhost port, a sibling subdomain); the Origin check covers those.
 Requests without an Origin (curl, scripts) are not browsers and are let through.
+
+Failed logins are rate limited per client IP (`baton.api.limits`).
 """
 
 import hashlib
-import hmac
 import re
-import time
-from typing import Annotated
+import secrets
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
+import structlog
 from fastapi import Depends, HTTPException, Request, WebSocket
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session, sessionmaker
 
+from baton.api.passwords import hash_password, needs_rehash, verify_password
 from baton.config import Settings
+from baton.db.models import ApiKey, User, UserRole, UserSession
 
-COOKIE = "baton_console"
-SESSION_TTL_S = 12 * 3600
-API_OPERATOR = "api"
-_NAME_RE = re.compile(r"^[A-Za-z0-9 ._-]{1,40}$")
-NOT_CONFIGURED = "The console is disabled: set BATON_CONSOLE_SECRET to enable it."
+log = structlog.get_logger("baton.api.auth")
 
-
-def valid_name(name: str) -> bool:
-    return bool(_NAME_RE.match(name)) and name.strip() == name
-
-
-def _sign(secret: str, name: str, issued: int) -> str:
-    msg = f"{name}|{issued}".encode()
-    return hmac.new(secret.encode(), msg, hashlib.sha256).hexdigest()
+COOKIE = "baton_session"
+API_KEY_PREFIX = "bk_"
+Scope = Literal["email", "ops", "admin"]
+SCOPES: tuple[Scope, ...] = ("email", "ops", "admin")
+_USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{2,40}$")
 
 
-def session_token(secret: str, name: str, now: float | None = None) -> str:
-    issued = int(now if now is not None else time.time())
-    return f"{name}|{issued}|{_sign(secret, name, issued)}"
+@dataclass(frozen=True)
+class Principal:
+    """Who is calling: a console user, or an API key acting with its scopes."""
+
+    name: str
+    role: UserRole
+    kind: Literal["user", "api_key"]
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role == UserRole.ADMIN
 
 
-def operator_from_token(secret: str, token: str, now: float | None = None) -> str | None:
-    parts = token.split("|")
-    if len(parts) != 3 or not parts[1].isdigit():
+def valid_username(name: str) -> bool:
+    return bool(_USERNAME_RE.match(name))
+
+
+def _sha256(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+# --------------------------------------------------------------------------- users
+
+
+def create_user(session: Session, username: str, password: str, role: UserRole) -> User:
+    """Raises ValueError for a bad username or `WeakPasswordError` for a short password."""
+    if not valid_username(username):
+        raise ValueError("username: 2-40 letters, digits, '.', '_' or '-'")
+    if session.scalar(select(User).where(User.username == username)) is not None:
+        raise ValueError(f"user {username!r} already exists")
+    user = User(username=username, password_hash=hash_password(password), role=role.value)
+    session.add(user)
+    session.flush()
+    return user
+
+
+def authenticate_user(session: Session, username: str, password: str) -> User | None:
+    user = session.scalar(select(User).where(User.username == username))
+    ok = verify_password(user.password_hash if user else None, password)
+    if user is None or not ok or user.disabled:
         return None
-    name, issued_raw, sig = parts
-    issued = int(issued_raw)
-    if not hmac.compare_digest(
-        sig.encode("utf-8", "replace"), _sign(secret, name, issued).encode()
-    ):
+    if needs_rehash(user.password_hash):
+        user.password_hash = hash_password(password)
+    user.last_login_at = _now()
+    return user
+
+
+def ensure_admin(sessions: sessionmaker[Session], settings: Settings) -> bool:
+    """Create the first admin from BATON_ADMIN_USERNAME / BATON_ADMIN_PASSWORD when there are
+    no users yet (a fresh deploy). Never touches an existing user. Returns True if created."""
+    password = (
+        settings.baton_admin_password.get_secret_value() if settings.baton_admin_password else ""
+    )
+    if not settings.baton_admin_username or not password:
+        return False
+    with sessions() as session:
+        if session.scalar(select(User.id).limit(1)) is not None:
+            return False
+        create_user(session, settings.baton_admin_username, password, UserRole.ADMIN)
+        session.commit()
+    log.info("bootstrap_admin_created", username=settings.baton_admin_username)
+    return True
+
+
+# --------------------------------------------------------------------------- sessions
+
+
+def start_session(session: Session, user: User, hours: int) -> str:
+    """A new login session; returns the cookie value. Expired sessions are purged here."""
+    session.execute(delete(UserSession).where(UserSession.expires_at < _now()))
+    token = secrets.token_urlsafe(32)
+    session.add(
+        UserSession(
+            token_hash=_sha256(token), user_id=user.id, expires_at=_now() + timedelta(hours=hours)
+        )
+    )
+    return token
+
+
+def end_session(session: Session, token: str) -> None:
+    session.execute(delete(UserSession).where(UserSession.token_hash == _sha256(token)))
+
+
+def end_user_sessions(session: Session, user_id: int) -> None:
+    """Log a user out everywhere (password change, disable)."""
+    session.execute(delete(UserSession).where(UserSession.user_id == user_id))
+
+
+def user_for_token(session: Session, token: str) -> User | None:
+    row = session.get(UserSession, _sha256(token))
+    if row is None or row.expires_at <= _now():
         return None
-    now = now if now is not None else time.time()
-    if not 0 <= now - issued <= SESSION_TTL_S:
+    user = session.get(User, row.user_id)
+    return None if user is None or user.disabled else user
+
+
+# --------------------------------------------------------------------------- API keys
+
+
+def create_api_key(
+    session: Session, name: str, scopes: list[Scope], created_by: str, *, key: str | None = None
+) -> tuple[ApiKey, str]:
+    """Returns the row and the key (shown once). `key` lets tests use a fixed value."""
+    if not scopes or any(s not in SCOPES for s in scopes):
+        raise ValueError(f"scopes must be some of {', '.join(SCOPES)}")
+    raw = key or API_KEY_PREFIX + secrets.token_urlsafe(32)
+    if not raw.startswith(API_KEY_PREFIX):
+        raise ValueError(f"API keys start with {API_KEY_PREFIX}")
+    row = ApiKey(
+        name=name[:80],
+        prefix=raw[:10],
+        key_hash=_sha256(raw),
+        scopes=sorted(set(scopes)),
+        created_by=created_by,
+    )
+    session.add(row)
+    session.flush()
+    return row, raw
+
+
+def api_key_for(session: Session, raw: str) -> ApiKey | None:
+    if not raw.startswith(API_KEY_PREFIX):
         return None
-    return name
+    row = session.scalar(select(ApiKey).where(ApiKey.key_hash == _sha256(raw)))
+    if row is None or row.revoked_at is not None:
+        return None
+    row.last_used_at = _now()
+    return row
 
 
-def secret_matches(secret: str, candidate: str) -> bool:
-    return hmac.compare_digest(secret.encode(), candidate.encode())
+def _bearer(authorization: str | None) -> str | None:
+    if authorization and authorization.lower().startswith("bearer "):
+        return authorization[7:].strip()
+    return None
 
 
-def _secret(settings: Settings) -> str:
-    secret = settings.baton_console_secret
-    value = secret.get_secret_value() if secret else ""
-    if not value:
-        raise HTTPException(status_code=503, detail=NOT_CONFIGURED)
-    return value
+def _key_principal(key: ApiKey) -> Principal | None:
+    if "admin" in key.scopes:
+        return Principal(f"key:{key.name}", UserRole.ADMIN, "api_key")
+    if "ops" in key.scopes:
+        return Principal(f"key:{key.name}", UserRole.AGENT, "api_key")
+    return None  # e.g. an `email`-only key can't use operator APIs
+
+
+# --------------------------------------------------------------------------- origins
 
 
 def _origin(url: str) -> str | None:
@@ -95,48 +220,90 @@ def origin_allowed(settings: Settings, origin: str | None, own_origin: str) -> b
     return origin.lower() in allowed
 
 
-def _operator(
-    settings: Settings, authorization: str | None, cookie: str | None
-) -> tuple[str | None, bool]:
-    """The operator's name (or None) and whether it came from the session cookie."""
-    secret = _secret(settings)
-    if authorization and authorization.lower().startswith("bearer "):
-        if secret_matches(secret, authorization[7:].strip()):
-            return API_OPERATOR, False
-        return None, False
-    if cookie:
-        return operator_from_token(secret, cookie), True
+# --------------------------------------------------------------------------- dependencies
+
+
+def _sessions(app_state: object) -> sessionmaker[Session]:
+    factory: sessionmaker[Session] = app_state.session_factory()  # type: ignore[attr-defined]
+    return factory
+
+
+def principal_for(
+    sessions: sessionmaker[Session], authorization: str | None, cookie: str | None
+) -> tuple[Principal | None, bool]:
+    """The caller (or None) and whether it came from the session cookie."""
+    with sessions() as session:
+        bearer = _bearer(authorization)
+        if bearer is not None:
+            key = api_key_for(session, bearer)
+            principal = _key_principal(key) if key else None
+            session.commit()  # last_used_at
+            return principal, False
+        if cookie:
+            user = user_for_token(session, cookie)
+            if user is not None:
+                return Principal(user.username, UserRole(user.role), "user"), True
     return None, False
 
 
-def require_operator(request: Request) -> str:
-    """FastAPI dependency: the logged-in operator's name, or 401/403/503."""
+def require_principal(request: Request) -> Principal:
+    """FastAPI dependency: any signed-in operator (user or `ops`/`admin` key), or 401/403."""
     settings: Settings = request.app.state.settings
-    name, by_cookie = _operator(
-        settings, request.headers.get("authorization"), request.cookies.get(COOKIE)
+    principal, by_cookie = principal_for(
+        _sessions(request.app.state),
+        request.headers.get("authorization"),
+        request.cookies.get(COOKIE),
     )
-    if name is None:
+    if principal is None:
         raise HTTPException(status_code=401, detail="log in to the console first")
     own = f"{request.url.scheme}://{request.url.netloc}"
     writes = request.method not in ("GET", "HEAD", "OPTIONS")
     if by_cookie and writes and not origin_allowed(settings, request.headers.get("origin"), own):
         raise HTTPException(status_code=403, detail="cross-origin request refused")
-    return name
+    return principal
+
+
+def require_admin(principal: Annotated[Principal, Depends(require_principal)]) -> Principal:
+    if not principal.is_admin:
+        raise HTTPException(status_code=403, detail="admins only")
+    return principal
+
+
+def require_operator(principal: Annotated[Principal, Depends(require_principal)]) -> str:
+    """The operator's name, for code that records who did something."""
+    return principal.name
+
+
+def require_api_key_scope(request: Request, scope: Scope) -> ApiKey:
+    """For webhooks: a valid, unrevoked API key with `scope`, or 401/403."""
+    raw = _bearer(request.headers.get("authorization")) or request.headers.get("x-baton-api-key")
+    if not raw:
+        raise HTTPException(status_code=401, detail="an API key is required")
+    with _sessions(request.app.state)() as session:
+        key = api_key_for(session, raw.strip())
+        if key is None:
+            raise HTTPException(status_code=401, detail="invalid API key")
+        if scope not in key.scopes:
+            raise HTTPException(status_code=403, detail=f"this key lacks the {scope!r} scope")
+        session.commit()
+        session.expunge(key)
+    return key
 
 
 def websocket_operator(websocket: WebSocket) -> str | None:
     settings: Settings = websocket.app.state.settings
-    try:
-        name, by_cookie = _operator(
-            settings, websocket.headers.get("authorization"), websocket.cookies.get(COOKIE)
-        )
-    except HTTPException:
+    principal, by_cookie = principal_for(
+        _sessions(websocket.app.state),
+        websocket.headers.get("authorization"),
+        websocket.cookies.get(COOKIE),
+    )
+    if principal is None:
         return None
     scheme = "https" if websocket.url.scheme == "wss" else "http"
     own = f"{scheme}://{websocket.url.netloc}"
     if by_cookie and not origin_allowed(settings, websocket.headers.get("origin"), own):
         return None
-    return name
+    return principal.name
 
 
 def cookie_secure(settings: Settings, request_scheme: str) -> bool:
@@ -147,3 +314,5 @@ def cookie_secure(settings: Settings, request_scheme: str) -> bool:
 
 
 Operator = Annotated[str, Depends(require_operator)]
+CurrentPrincipal = Annotated[Principal, Depends(require_principal)]
+Admin = Annotated[Principal, Depends(require_admin)]

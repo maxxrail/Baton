@@ -1,16 +1,27 @@
+# Only what the image needs goes into the build context (see Dockerfile).
 .git
 .github
 .claude
 .venv
-.env
-.env.*
-!.env.example
 **/__pycache__
+**/*.pyc
 .pytest_cache
 .mypy_cache
 .ruff_cache
+# secrets: never in the image
+.env
+.env.*
+!.env.example
 *.db
+*.sqlite
+# local outputs and dev-only folders
 evals/reports
+evals/sims/generated/watchtower-flag-*.yaml
 web/node_modules
+web/dist
 docs
 tests
+ops
+START_HERE.md
+Dockerfile
+docker-compose.yml

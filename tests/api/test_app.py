@@ -39,11 +39,14 @@ def test_malformed_request_id_is_replaced(client: TestClient) -> None:
 def test_logs_are_json_with_request_id(
     client: TestClient, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    client.get("/healthz", headers={REQUEST_ID_HEADER: "req-42"})
+    client.get("/aops", headers={REQUEST_ID_HEADER: "req-42"})
+    client.get("/healthz")  # health checks run every few seconds; they aren't logged
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.strip()]
-    event = next(e for e in lines if e.get("event") == "request")
+    events = [e for e in lines if e.get("event") == "request"]
+    assert len(events) == 1
+    event = events[0]
     assert event["request_id"] == "req-42"
-    assert event["path"] == "/healthz"
+    assert event["path"] == "/aops"
     assert event["status"] == 200
     assert event["level"] == "info"
 

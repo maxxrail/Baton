@@ -8,9 +8,14 @@ Notes on the current Claude API:
   we keep them as `ThinkingBlock` / `RedactedThinkingBlock` for exactly that reason.
 - A safety classifier may stop a turn with `stop_reason == "refusal"`. With fallbacks enabled
   the API retries on a fallback model server-side before giving up.
+- Every request has a timeout (`timeout_s`). Transient failures (timeout, connection error,
+  rate limit, 5xx, overloaded) are raised as `LLMTransientError`, so `ResilientLLM` can retry
+  them, move to a fallback model, or open its circuit breaker. `max_retries` is the SDK's own
+  retry count: 0 when `ResilientLLM` does the retrying (the agent), the SDK default elsewhere.
 """
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import anthropic
@@ -23,6 +28,7 @@ from anthropic.types.beta import (
     BetaUserMessageParam,
 )
 
+from baton.llm.resilience import LLMTransientError
 from baton.llm.types import (
     ContentBlock,
     LLMResponse,
@@ -42,6 +48,8 @@ from baton.llm.types import (
 )
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+DEFAULT_TIMEOUT_S = 60.0
+SDK_DEFAULT_RETRIES = 2
 _STOP_REASONS: dict[str, StopReason] = {
     "end_turn": "end_turn",
     "tool_use": "tool_use",
@@ -59,6 +67,33 @@ def is_account_error(exc: BaseException) -> bool:
     return isinstance(exc, anthropic.BadRequestError) and "credit balance" in str(exc).lower()
 
 
+def transient(exc: BaseException) -> LLMTransientError | None:
+    """The `LLMTransientError` for an SDK error worth retrying, or None."""
+    if isinstance(exc, anthropic.APITimeoutError):
+        return LLMTransientError("timeout")
+    if isinstance(exc, anthropic.APIConnectionError):
+        return LLMTransientError("connection")
+    if isinstance(exc, anthropic.RateLimitError):
+        return LLMTransientError("rate_limit")
+    if isinstance(exc, anthropic.APIStatusError):
+        if exc.status_code in (503, 529):
+            return LLMTransientError("overloaded", overloaded=True)
+        if exc.status_code >= 500:
+            return LLMTransientError("server_error")
+    return None
+
+
+@contextmanager
+def _translated() -> Iterator[None]:
+    try:
+        yield
+    except anthropic.APIError as exc:
+        mapped = transient(exc)
+        if mapped is None:
+            raise
+        raise mapped from exc
+
+
 class AnthropicClient:
     """Calls Claude through `client.beta.messages.create`.
 
@@ -72,10 +107,14 @@ class AnthropicClient:
         *,
         client: anthropic.Anthropic | None = None,
         fallbacks: bool = True,
+        timeout_s: float = DEFAULT_TIMEOUT_S,
+        max_retries: int = SDK_DEFAULT_RETRIES,
     ) -> None:
         self.model = model
         self.fallbacks = fallbacks
-        self._client = client or anthropic.Anthropic(api_key=api_key)
+        self._client = client or anthropic.Anthropic(
+            api_key=api_key, timeout=timeout_s, max_retries=max_retries
+        )
 
     def _request(
         self, system: str, messages: list[Msg], tools: list[ToolSpec] | None, max_tokens: int
@@ -100,9 +139,10 @@ class AnthropicClient:
         max_tokens: int = 16000,
     ) -> LLMResponse:
         del temperature  # not accepted by the current API; see module docstring
-        response = self._client.beta.messages.create(
-            **self._request(system, messages, tools, max_tokens)
-        )
+        with _translated():
+            response = self._client.beta.messages.create(
+                **self._request(system, messages, tools, max_tokens)
+            )
         return _from_wire_response(response)
 
     def stream(
@@ -114,7 +154,7 @@ class AnthropicClient:
     ) -> Iterator[StreamEvent]:
         """Stream one turn with the SDK's stream helper; the last item is the full response."""
         request = self._request(system, messages, tools, max_tokens)
-        with self._client.beta.messages.stream(**request) as stream:
+        with _translated(), self._client.beta.messages.stream(**request) as stream:
             for event in stream:
                 if event.type == "text":
                     yield TextDelta(text=event.text)

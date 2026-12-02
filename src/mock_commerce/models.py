@@ -124,3 +124,20 @@ class LoyaltyAccount(Base):
     lifetime_points: Mapped[int] = mapped_column(Integer)
 
     customer: Mapped[Customer] = relationship(back_populates="loyalty")
+
+
+class IdempotencyRecord(Base):
+    """A write the store already performed, keyed by the caller's `Idempotency-Key`.
+
+    A retried request with the same key gets the stored response instead of running again
+    (a refund issued twice is the failure this prevents). Reusing a key for a different
+    request is a 422.
+    """
+
+    __tablename__ = "idempotency_records"
+
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    request_hash: Mapped[str] = mapped_column(String(64))
+    status_code: Mapped[int] = mapped_column(Integer)
+    body: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

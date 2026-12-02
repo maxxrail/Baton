@@ -7,25 +7,31 @@ Customer-facing (the widget; a conversation id is an unguessable capability):
 - `GET /conversations/{id}/messages` -> the transcript the customer may see (no system notes,
   no state), with bodies formatted for the web
 
-Operator-only (console login or `Authorization: Bearer <BATON_CONSOLE_SECRET>`):
+Operator-only (console login, or `Authorization: Bearer <API key with the ops scope>`):
 - `GET /conversations/{id}` -> status, full state and every message (system notes included)
 - `GET /conversations/{id}/traces` -> one trace per agent turn, in order
 
 The agent is built on first use, so the app starts without an LLM key; a message sent with no
 LLM configured gets a 503 that says how to fix it.
+
+The customer-facing endpoints are public, so they're rate limited (`baton.api.limits`): new
+conversations per IP per hour, messages per IP and per conversation per minute (429 with
+`Retry-After`), and messages longer than `MAX_MESSAGE_CHARS` are refused (422).
 """
 
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from baton.api.auth import Operator
 from baton.api.deps import AgentDep, ServiceDep, SessionsDep
+from baton.api.limits import RateLimiter, check_message_limits, client_ip, too_many
 from baton.channels.base import OutboundContext, format_reply
 from baton.channels.links import valid_transcript_token
+from baton.config import Settings
 from baton.db.models import Conversation, Message, MessageRole, Trace
 from baton.runtime.agent import AgentReply, Citation
 from baton.runtime.state import (
@@ -37,7 +43,7 @@ from baton.runtime.state import (
     load_state,
 )
 
-MAX_MESSAGE_CHARS = 4000
+MAX_MESSAGE_CHARS = 20_000  # hard ceiling; the configured cap is Settings.max_message_chars
 CUSTOMER_VISIBLE = (
     MessageRole.CUSTOMER.value,
     MessageRole.AGENT.value,
@@ -120,11 +126,34 @@ def message_citations(meta: dict[str, object] | None) -> list[Citation]:
     return [Citation.model_validate(c) for c in raw]
 
 
+def check_message(request: Request, conversation_id: str, text: str) -> None:
+    """The length cap and the message rate limits, as HTTP errors."""
+    settings: Settings = request.app.state.settings
+    if len(text) > settings.max_message_chars:
+        raise HTTPException(
+            status_code=422,
+            detail=f"message is too long (max {settings.max_message_chars} characters)",
+        )
+    limiter: RateLimiter = request.app.state.limiter
+    hit = check_message_limits(limiter, settings, client_ip(settings, request), conversation_id)
+    if hit is not None:
+        raise too_many(*hit)
+
+
 @router.post("", status_code=201)
 def create_conversation(
-    body: ConversationIn, agent: AgentDep, service: ServiceDep
+    body: ConversationIn, request: Request, agent: AgentDep, service: ServiceDep
 ) -> ConversationOut:
     del agent  # required only so a missing LLM fails here with a 503, not on first message
+    settings: Settings = request.app.state.settings
+    limiter: RateLimiter = request.app.state.limiter
+    wait = limiter.hit(
+        f"ip-conv:{client_ip(settings, request)}",
+        settings.rate_limit_ip_conversations_per_hour,
+        3600,
+    )
+    if wait is not None:
+        raise too_many("ip_conversations", wait)
     cid = service.start(body.channel, body.customer_hint)
     return ConversationOut(id=cid, channel=body.channel, status="open")
 
@@ -133,6 +162,7 @@ def create_conversation(
 def post_message(
     conversation_id: str,
     body: MessageIn,
+    request: Request,
     agent: AgentDep,
     service: ServiceDep,
     sessions: SessionsDep,
@@ -140,6 +170,7 @@ def post_message(
     del agent
     if not body.text.strip():
         raise HTTPException(status_code=422, detail="message is empty")
+    check_message(request, conversation_id, body.text)
     with sessions() as session:
         state = _state_or_404(session, conversation_id)
     if state.channel != "web":

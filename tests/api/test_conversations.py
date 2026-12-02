@@ -9,25 +9,27 @@ from sqlalchemy.orm import Session, sessionmaker
 from baton.aop.compiler import compile_aops
 from baton.api.app import create_app
 from baton.config import Settings
-from baton.db import Base, make_engine, make_session_factory
+from baton.db import make_session_factory
 from baton.knowledge.base import KnowledgeBase
 from baton.runtime.agent import Agent
 from baton.runtime.state import ConversationBusyError
 from baton.tools.client import CommerceClient
 from baton.tools.northwind import NorthwindTools
+from tests.auth_support import OPS, seed_auth
+from tests.dbutil import database_url, fresh_engine
 from tests.knowledge.judge import judge, supported_if
 from tests.runtime.support import ScriptedLLM, call, say
 
 REPO = Path(__file__).resolve().parents[2]
-SETTINGS = Settings(_env_file=None, baton_llm="fake", baton_console_secret="ops-secret")  # type: ignore[call-arg]
-OPS = {"Authorization": "Bearer ops-secret"}
+SETTINGS = Settings(_env_file=None, baton_llm="fake")  # type: ignore[call-arg]
 
 
 @pytest.fixture
 def sessions(tmp_path: Path) -> sessionmaker[Session]:
-    engine = make_engine(f"sqlite:///{(tmp_path / 'baton.db').as_posix()}")
-    Base.metadata.create_all(engine)
-    return make_session_factory(engine)
+    engine = fresh_engine(tmp_path, "baton.db")
+    factory = make_session_factory(engine)
+    seed_auth(factory)
+    return factory
 
 
 @pytest.fixture
@@ -102,7 +104,7 @@ def test_without_an_llm_messages_get_a_clear_503(tmp_path: Path) -> None:
     settings = Settings(  # type: ignore[call-arg]
         _env_file=None,
         baton_llm="fake",
-        database_url=f"sqlite:///{(tmp_path / 'x.db').as_posix()}",
+        database_url=database_url(tmp_path, "x.db"),
     )
     client = TestClient(create_app(settings))
     resp = client.post("/conversations", json={})

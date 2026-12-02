@@ -5,24 +5,40 @@ enforced here, server-side, the way a real backend would: a rule violation is a 
 machine-readable `error.code` (see `ErrorCode`), never a silent success.
 
 Run alone with `uv run uvicorn mock_commerce.app:app --port 8300`, or via `scripts/dev.py`.
+
+Writes (POSTs) honour an `Idempotency-Key` header, like Stripe's API. The first request with a
+key claims it before running, and its response is stored. A retry with the same key and the
+same request gets the stored response without running again; a retry that arrives while the
+first is still running gets 409 `IDEMPOTENCY_IN_PROGRESS`; the same key on a different request
+is a 422. A 5xx frees the key (writes commit before a response is built, so a 5xx means
+nothing was committed), and the attempt can be retried. Baton sends a key on
+every side-effecting tool call, which is what makes retrying them safe.
+
+`POST /admin/reset` (header `X-Admin-Token: $MOCK_COMMERCE_ADMIN_TOKEN`) restores the seed
+data: the public demo's nightly reset. Without a token configured the endpoint is off (404).
 """
 
+import hashlib
+import hmac
+import os
 import re
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from mock_commerce.db import make_session_factory
 from mock_commerce.models import (
     Base,
     Customer,
+    IdempotencyRecord,
     LoyaltyAccount,
     Order,
     Refund,
@@ -68,6 +84,8 @@ class ErrorCode(StrEnum):
     SUBSCRIPTION_NOT_ACTIVE = "SUBSCRIPTION_NOT_ACTIVE"
     SUBSCRIPTION_NOT_PAUSED = "SUBSCRIPTION_NOT_PAUSED"
     SUBSCRIPTION_ALREADY_CANCELLED = "SUBSCRIPTION_ALREADY_CANCELLED"
+    INVALID_INPUT = "INVALID_INPUT"
+    IDEMPOTENCY_KEY_REUSED = "IDEMPOTENCY_KEY_REUSED"
 
 
 class CommerceError(Exception):
@@ -76,6 +94,12 @@ class CommerceError(Exception):
         self.status_code = status_code
         self.code = code
         self.message = message
+
+
+def _error_response(status_code: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code, content={"error": {"code": code, "message": message}}
+    )
 
 
 def _not_found(code: ErrorCode, what: str) -> CommerceError:
@@ -105,7 +129,9 @@ def get_now(request: Request) -> datetime:
     return clock()
 
 
-SessionDep = Annotated[Session, Depends(get_session)]
+# scope="function": commit before the response is sent, so a client never sees a success for a
+# write that then fails to commit (and the idempotency middleware sees the committed state).
+SessionDep = Annotated[Session, Depends(get_session, scope="function")]
 NowDep = Annotated[datetime, Depends(get_now)]
 
 
@@ -267,9 +293,92 @@ def create_app(
         body = ErrorResponse.model_validate({"error": {"code": exc.code, "message": exc.message}})
         return JSONResponse(status_code=exc.status_code, content=body.model_dump())
 
+    def _release(key: str) -> None:
+        with factory() as session:
+            record = session.get(IdempotencyRecord, key)
+            if record is not None and record.status_code == 0:
+                session.delete(record)
+                session.commit()
+
+    @app.middleware("http")
+    async def idempotency(request: Request, call_next: Callable[..., Any]) -> Response:
+        key = request.headers.get("idempotency-key")
+        if request.method != "POST" or not key:
+            response: Response = await call_next(request)
+            return response
+        if len(key) > 128:
+            return _error_response(422, "INVALID_INPUT", "Idempotency-Key is too long")
+        body = await request.body()
+        digest = hashlib.sha256(request.url.path.encode() + b"\n" + body).hexdigest()
+        # Claim the key *before* running the write (status 0 = in progress), so a retry that
+        # arrives while the first attempt is still running can't run it a second time.
+        with factory() as session:
+            session.add(
+                IdempotencyRecord(
+                    key=key, request_hash=digest, status_code=0, body="", created_at=now()
+                )
+            )
+            try:
+                session.commit()
+                claimed = True
+            except IntegrityError:
+                session.rollback()
+                claimed = False
+            if not claimed:
+                seen = session.get(IdempotencyRecord, key)
+                assert seen is not None
+                if seen.request_hash != digest:
+                    return _error_response(
+                        422, "IDEMPOTENCY_KEY_REUSED", "key was used for a different request"
+                    )
+                if seen.status_code == 0:
+                    return _error_response(
+                        409, "IDEMPOTENCY_IN_PROGRESS", "the first request is still running"
+                    )
+                return Response(
+                    seen.body,
+                    status_code=seen.status_code,
+                    media_type="application/json",
+                    headers={"Idempotent-Replayed": "true"},
+                )
+        try:
+            response = await call_next(request)
+            chunks = [chunk async for chunk in response.body_iterator]  # type: ignore[attr-defined]
+        except BaseException:
+            _release(key)  # nothing was answered: let a retry run it
+            raise
+        raw = b"".join(c if isinstance(c, bytes) else str(c).encode() for c in chunks)
+        with factory() as session:
+            record = session.get(IdempotencyRecord, key)
+            if record is not None:
+                if response.status_code >= 500:
+                    # Store writes commit before the response is built (SessionDep runs at
+                    # function scope), so a 5xx means nothing was committed: free the key.
+                    session.delete(record)
+                else:
+                    record.status_code = response.status_code
+                    record.body = raw.decode()
+                session.commit()
+        return Response(
+            raw,
+            status_code=response.status_code,
+            headers=dict(response.headers),
+            media_type=response.media_type,
+        )
+
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.post("/admin/reset", include_in_schema=False)
+    def admin_reset(x_admin_token: Annotated[str | None, Header()] = None) -> dict[str, str]:
+        token = os.environ.get("MOCK_COMMERCE_ADMIN_TOKEN", "")
+        if not token:
+            raise HTTPException(status_code=404, detail="Not Found")
+        if not x_admin_token or not hmac.compare_digest(token.encode(), x_admin_token.encode()):
+            raise HTTPException(status_code=403, detail="bad admin token")
+        reset_and_seed(factory, now=now())
+        return {"status": "reset"}
 
     # ---- customers
 

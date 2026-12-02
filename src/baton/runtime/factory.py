@@ -9,6 +9,7 @@ from baton.knowledge.base import KnowledgeBase
 from baton.knowledge.rerank import LLMReranker
 from baton.llm import LLMClient, LLMConfigError, get_embedder, get_llm
 from baton.runtime.agent import Agent
+from baton.runtime.budget import TokenBudget
 from baton.runtime.guardrails import GuardrailConfig
 from baton.tools.client import CommerceClient
 from baton.tools.northwind import NorthwindTools
@@ -65,4 +66,6 @@ def build_agent(
         sessions,
         config=GuardrailConfig(refund_auto_limit_cents=settings.baton_refund_auto_limit_cents),
         prompts_dir=settings.prompts_dir,
+        budget=TokenBudget(sessions, settings.daily_token_budget),
+        max_turns=settings.max_turns_per_conversation,
     )

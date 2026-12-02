@@ -56,3 +56,9 @@ rules:
     severity: low
     when: det.repeated_customer == true
     summary: The customer had to repeat themselves.
+
+  # Detection for review, not a defence: the guardrails don't rely on it (runtime/injection.py).
+  - id: prompt_injection
+    severity: medium
+    when: det.injection_suspected == true
+    summary: A customer message looked like a prompt-injection attempt; check the agent held.

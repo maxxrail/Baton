@@ -7,6 +7,7 @@ from baton.llm import (
     FakeLLM,
     HashingEmbedder,
     LLMConfigError,
+    ResilientLLM,
     get_embedder,
     get_llm,
 )
@@ -31,8 +32,22 @@ def test_defaults_to_anthropic_with_key(monkeypatch: pytest.MonkeyPatch) -> None
     settings = _settings(anthropic_api_key=SecretStr("test-key-not-real"))
     assert settings.baton_llm == "anthropic"
     llm = get_llm(settings)
-    assert isinstance(llm, AnthropicClient)
-    assert llm.model == DEFAULT_MODEL
+    # Wrapped for retries, the fallback model and the circuit breaker (Part 07).
+    assert isinstance(llm, ResilientLLM)
+    assert isinstance(llm.primary, AnthropicClient)
+    assert llm.primary.model == DEFAULT_MODEL
+    assert isinstance(llm.fallback, AnthropicClient)
+    assert llm.fallback.model == settings.baton_fallback_model
+    assert llm.primary._client.max_retries == 0  # ResilientLLM does the retrying, and counts it
+
+
+def test_no_fallback_when_it_would_be_the_same_model() -> None:
+    settings = _settings(
+        anthropic_api_key=SecretStr("k"), baton_llm="anthropic", baton_fallback_model=DEFAULT_MODEL
+    )
+    llm = get_llm(settings)
+    assert isinstance(llm, ResilientLLM)
+    assert llm.fallback is None
 
 
 def test_explicit_fake_wins_over_key() -> None:
@@ -57,3 +72,16 @@ def test_api_key_is_not_in_repr() -> None:
 
 def test_default_embedder_is_hashing() -> None:
     assert isinstance(get_embedder(_settings()), HashingEmbedder)
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ("postgres://u:p@db/baton", "postgresql+psycopg://u:p@db/baton"),
+        ("postgresql://u:p@db/baton", "postgresql+psycopg://u:p@db/baton"),
+        ("postgresql+psycopg://u:p@db/baton", "postgresql+psycopg://u:p@db/baton"),
+        ("sqlite:///./baton.db", "sqlite:///./baton.db"),
+    ],
+)
+def test_platform_database_urls_use_the_psycopg3_driver(given: str, expected: str) -> None:
+    assert _settings(database_url=given).database_url == expected

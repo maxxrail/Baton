@@ -58,6 +58,7 @@ from baton.db.models import ChannelThread, Conversation, Message, MessageRole, S
 from baton.db.session import session_scope
 from baton.runtime import handoff
 from baton.runtime.agent import Agent, AgentReply, Citation, TurnEvent, TurnListener
+from baton.runtime.shutdown import InFlight
 from baton.runtime.state import TURN_LEASE, Channel, ConversationBusyError, ConversationState
 
 log = structlog.get_logger("baton.channels")
@@ -120,8 +121,10 @@ class ConversationService:
         busy_wait_s: float = BUSY_WAIT_S,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        inflight: InFlight | None = None,
     ) -> None:
-        """`get_agent` is called on first use, so the service exists without an LLM key."""
+        """`get_agent` is called on first use, so the service exists without an LLM key.
+        `inflight` counts running turns for graceful shutdown (`baton.runtime.shutdown`)."""
         self._get_agent = get_agent
         self.sessions = sessions
         self.hub = hub
@@ -133,6 +136,7 @@ class ConversationService:
         self.busy_wait_s = busy_wait_s
         self._sleep = sleep
         self._clock = clock
+        self.inflight = inflight or InFlight()
 
     @property
     def agent(self) -> Agent:
@@ -193,14 +197,15 @@ class ConversationService:
                 listener(event)
 
         attempts = self.busy_retries if wait_if_busy else 1
-        for attempt in range(attempts):
-            try:
-                reply = self.agent.handle_turn(conversation_id, text, listener=relay, meta=meta)
-                break
-            except ConversationBusyError:
-                if attempt == attempts - 1:
-                    raise
-                self._sleep(self.busy_wait_s)
+        with self.inflight.track():  # ShuttingDownError while the process drains
+            for attempt in range(attempts):
+                try:
+                    reply = self.agent.handle_turn(conversation_id, text, listener=relay, meta=meta)
+                    break
+                except ConversationBusyError:
+                    if attempt == attempts - 1:
+                        raise
+                    self._sleep(self.busy_wait_s)
 
         delivery = None
         if reply.replied:

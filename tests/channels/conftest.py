@@ -16,19 +16,20 @@ from baton.channels.email import ConsoleEmailSender
 from baton.channels.events import EventHub
 from baton.channels.sms import ConsoleSmsSender, twilio_signature
 from baton.config import Settings
-from baton.db import Base, make_engine, make_session_factory
+from baton.db import make_session_factory
 from baton.runtime.agent import Agent
 from baton.tools.client import CommerceClient
 from baton.tools.northwind import NorthwindTools
+from tests.auth_support import EMAIL_HEADERS, OPS, seed_auth
 from tests.runtime.support import ScriptedLLM
+
+__all__ = ["OPS"]
+from tests.dbutil import fresh_engine
 
 REPO = Path(__file__).resolve().parents[2]
 TWILIO_TOKEN = "twilio-test-token"
-EMAIL_SECRET = "email-test-secret"
-CONSOLE_SECRET = "console-test-secret"
 LINK_SECRET = "link-test-secret"
 SMS_URL = "http://testserver/channels/sms/inbound"
-OPS = {"Authorization": f"Bearer {CONSOLE_SECRET}"}
 
 AVA_EMAIL = "ava.thompson@example.com"
 AVA_PHONE = "+12065550101"
@@ -39,8 +40,6 @@ def settings(**overrides: object) -> Settings:
     values: dict[str, object] = {
         "baton_llm": "fake",
         "twilio_auth_token": TWILIO_TOKEN,
-        "email_webhook_secret": EMAIL_SECRET,
-        "baton_console_secret": CONSOLE_SECRET,
         "baton_web_url": "https://chat.northwind.example",
         "baton_link_secret": LINK_SECRET,
     }
@@ -90,15 +89,15 @@ class Harness:
         return self.client.post(
             "/channels/email/inbound",
             json=payload,
-            headers={"x-baton-webhook-secret": EMAIL_SECRET},
+            headers=EMAIL_HEADERS,
         )
 
 
 @pytest.fixture
 def harness(tmp_path: Path, commerce: CommerceClient) -> Iterator[Harness]:
-    engine = make_engine(f"sqlite:///{(tmp_path / 'baton.db').as_posix()}")
-    Base.metadata.create_all(engine)
+    engine = fresh_engine(tmp_path, "baton.db")
     sessions = make_session_factory(engine)
+    seed_auth(sessions)
     bundle = compile_aops(REPO / "aops", prompts_dir=REPO / "prompts")
     llm = ScriptedLLM()
     agent = Agent(bundle, llm, NorthwindTools(commerce), sessions, prompts_dir=REPO / "prompts")

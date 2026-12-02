@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from baton.aop.compiler import compile_aops
 from baton.aop.models import AOPBundle
-from baton.db import Base, make_engine, make_session_factory
+from baton.db import make_session_factory
+from tests.dbutil import fresh_engine
 from tests.runtime.support import REPO
 
 
@@ -17,7 +18,6 @@ def bundle() -> AOPBundle:
 
 @pytest.fixture
 def sessions(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
-    engine = make_engine(f"sqlite:///{(tmp_path / 'baton.db').as_posix()}")
-    Base.metadata.create_all(engine)
+    engine = fresh_engine(tmp_path, "baton.db")
     yield make_session_factory(engine)
     engine.dispose()

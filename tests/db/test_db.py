@@ -21,6 +21,7 @@ from baton.db import (
     make_session_factory,
     session_scope,
 )
+from tests.dbutil import database_url
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -28,14 +29,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 def _alembic_config(url: str) -> Config:
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.set_main_option("sqlalchemy.url", url)
+    cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))  # configparser escaping
     cfg.attributes["configure_logger"] = False
     return cfg
 
 
 @pytest.fixture
 def migrated_engine(tmp_path: Path) -> Engine:
-    url = f"sqlite:///{(tmp_path / 'fresh.db').as_posix()}"
+    url = database_url(tmp_path, "fresh.db")
     command.upgrade(_alembic_config(url), "head")
     return make_engine(url)
 
@@ -57,7 +58,7 @@ def test_migrations_match_models(migrated_engine: Engine) -> None:
 
 
 def test_downgrade_to_base(tmp_path: Path) -> None:
-    url = f"sqlite:///{(tmp_path / 'down.db').as_posix()}"
+    url = database_url(tmp_path, "down.db")
     cfg = _alembic_config(url)
     command.upgrade(cfg, "head")
     command.downgrade(cfg, "base")

@@ -22,6 +22,18 @@ While a conversation is escalated, a human owns it: the customer's message is st
 but the agent stays silent (no model call, no reply) until an operator hands it back
 (`baton.runtime.handoff`).
 
+Before the model runs, the turn also checks the public demo's limits (`max_turns`, the daily
+token `budget`): over either, the customer gets a limit message and no model is called. A
+message that looks like prompt injection is recorded on the trace (`prompt_injection`) for
+Watchtower; the turn itself proceeds, because the guardrails don't depend on catching it.
+
+If the model is unreachable (`LLMUnavailableError`: retries exhausted or the circuit breaker
+open, see `baton.llm.resilience`), the customer gets an apology and the conversation is handed
+to a human with a summary, never a 500 and never a dead end.
+
+Each turn is an OpenTelemetry span (`agent.turn`) with child spans per model and tool call,
+and its trace feeds the Prometheus metrics (`baton.observability.metrics`).
+
 `handle_turn(..., listener=...)` reports progress while the turn runs (message received,
 routing, which tool the model is calling, grounding check), so a channel can show a live typing
 indicator. With a listener the model is called through `LLMClient.stream`, so a tool call is
@@ -31,6 +43,7 @@ reply guardrails have seen all of it: a sentence can't be unsent.
 No database transaction is held open while the model or the store is being called.
 """
 
+import hashlib
 import json
 import threading
 import time
@@ -59,6 +72,7 @@ from baton.knowledge.grounding import (
 )
 from baton.knowledge.retrieve import IndexedChunk, KnowledgeIndexError
 from baton.llm.client import LLMClient
+from baton.llm.resilience import LLMUnavailableError
 from baton.llm.types import (
     ContentBlock,
     LLMResponse,
@@ -70,7 +84,10 @@ from baton.llm.types import (
     ToolSpec,
     ToolStart,
 )
+from baton.observability import metrics
+from baton.observability.tracing import span
 from baton.prompts import Prompt, load_prompt
+from baton.runtime.budget import TokenBudget
 from baton.runtime.escalation import build_handoff
 from baton.runtime.guardrails import (
     KNOWLEDGE_TOOL,
@@ -91,6 +108,7 @@ from baton.runtime.guardrails import (
     truncate,
     wants_human,
 )
+from baton.runtime.injection import detect_injection
 from baton.runtime.language import detect_language, localize, register
 from baton.runtime.redact import redact
 from baton.runtime.state import (
@@ -148,6 +166,30 @@ ERROR_REPLY = register(
     "Sorry, something went wrong on our side. Please try again in a moment.",
     es="Lo siento, algo ha fallado por nuestra parte. Vuelva a intentarlo en un momento.",
     fr="Désolé, un problème est survenu de notre côté. Veuillez réessayer dans un instant.",
+)
+OUTAGE_REPLY = register(
+    "Sorry, I'm having trouble on my side right now, so I've passed your conversation to a "
+    "teammate. They'll reply here and can see everything we've discussed.",
+    es="Lo siento, tengo problemas técnicos en este momento, así que he pasado su conversación "
+    "a un compañero del equipo. Le responderá aquí y podrá ver todo lo que hemos hablado.",
+    fr="Désolé, je rencontre un problème technique, j'ai donc transmis votre conversation à un "
+    "membre de l'équipe. Il vous répondra ici et verra tout ce que nous avons échangé.",
+)
+DEMO_LIMIT_REPLY = register(
+    "This demo has reached its usage limit for today, so I can't answer right now. Please try "
+    "again tomorrow.",
+    es="Esta demo ha alcanzado su límite de uso por hoy, así que no puedo responder ahora. "
+    "Vuelva a intentarlo mañana.",
+    fr="Cette démo a atteint sa limite d'utilisation pour aujourd'hui, je ne peux donc pas "
+    "répondre pour le moment. Veuillez réessayer demain.",
+)
+TURN_LIMIT_REPLY = register(
+    "This conversation has reached its message limit. Please start a new chat if you need "
+    "anything else.",
+    es="Esta conversación ha alcanzado su límite de mensajes. Inicie un chat nuevo si necesita "
+    "algo más.",
+    fr="Cette conversation a atteint sa limite de messages. Ouvrez une nouvelle discussion si "
+    "vous avez besoin d'autre chose.",
 )
 NO_PROCEDURE = (
     "## Current procedure\nNone yet. Greet the customer briefly and ask what they need help "
@@ -241,6 +283,17 @@ class _Turn:
     procedures: dict[str, CompiledAOP] = field(default_factory=dict)  # active during the turn
 
 
+class _Unavailable:
+    """Stands in for the model during an outage: fails at once, so the handoff summary falls
+    back to the deterministic one instead of waiting through another retry cycle."""
+
+    def complete(self, *args: object, **kwargs: object) -> LLMResponse:
+        raise LLMUnavailableError("the model is unavailable")
+
+    def stream(self, *args: object, **kwargs: object) -> Iterator[StreamEvent]:
+        raise LLMUnavailableError("the model is unavailable")
+
+
 class _MeteredLLM:
     """Wraps the LLM for one turn and records every call (tokens, latency) on the trace."""
 
@@ -259,7 +312,11 @@ class _MeteredLLM:
     ) -> LLMResponse:
         start = time.perf_counter()
         try:
-            resp = self.inner.complete(system, messages, tools, temperature, max_tokens)
+            with span("llm.call", purpose=self.purpose, stream=False) as current:
+                resp = self.inner.complete(system, messages, tools, temperature, max_tokens)
+                current.set_attribute("llm.model", resp.model)
+                current.set_attribute("llm.input_tokens", resp.usage.input_tokens)
+                current.set_attribute("llm.output_tokens", resp.usage.output_tokens)
         except Exception as exc:
             ms = round((time.perf_counter() - start) * 1000, 1)
             self.trace.add_llm_call(
@@ -278,10 +335,14 @@ class _MeteredLLM:
     ) -> Iterator[StreamEvent]:
         start = time.perf_counter()
         try:
-            for event in self.inner.stream(system, messages, tools, max_tokens):
-                if isinstance(event, LLMResponse):
-                    self._record(event, start)
-                yield event
+            with span("llm.call", purpose=self.purpose, stream=True) as current:
+                for event in self.inner.stream(system, messages, tools, max_tokens):
+                    if isinstance(event, LLMResponse):
+                        current.set_attribute("llm.model", event.model)
+                        current.set_attribute("llm.input_tokens", event.usage.input_tokens)
+                        current.set_attribute("llm.output_tokens", event.usage.output_tokens)
+                        self._record(event, start)
+                    yield event
         except Exception as exc:
             ms = round((time.perf_counter() - start) * 1000, 1)
             self.trace.add_llm_call(
@@ -378,6 +439,15 @@ def _parse_target(raw: object) -> int | Terminal | None:
     return int(text) if text.isdigit() else None
 
 
+def idempotency_key(state: ConversationState, call: ToolCall) -> str:
+    """The store's `Idempotency-Key` for a side-effecting call: the same conversation, turn,
+    tool and arguments give the same key, so a retried write (the client retrying after a
+    timeout) is applied once. A new turn gives a new key, so asking again on purpose works."""
+    args = json.dumps(call.input, sort_keys=True, separators=(",", ":"), default=str)
+    raw = f"{state.conversation_id}|{state.turn_count}|{call.name}|{args}"
+    return "baton-" + hashlib.sha256(raw.encode()).hexdigest()[:40]
+
+
 def _result(call: ToolCall, payload: dict[str, object], *, is_error: bool) -> ToolResultBlock:
     return ToolResultBlock(
         tool_use_id=call.id, content=json.dumps(payload, default=str), is_error=is_error
@@ -406,9 +476,14 @@ class Agent:
         prompts_dir: Path | None = None,
         grounding: GroundingChecker | None = None,
         raise_errors: bool = False,
+        budget: TokenBudget | None = None,
+        max_turns: int = 0,
     ) -> None:
         """`raise_errors=True` (tests) re-raises unexpected exceptions after the error trace is
         written, instead of answering the customer with a generic apology.
+
+        `budget` (daily tokens) and `max_turns` (customer messages per conversation, 0 = no
+        cap) are the public demo's cost limits; both default to off.
 
         The help center comes from `tools.knowledge`; `grounding` defaults to a checker that
         uses the agent's own LLM."""
@@ -423,6 +498,8 @@ class Agent:
         self.config = config or GuardrailConfig()
         self.prompts_dir = prompts_dir
         self.raise_errors = raise_errors
+        self.budget = budget
+        self.max_turns = max_turns
         self.agent_prompt: Prompt = load_prompt(AGENT_PROMPT, prompts_dir)
         self.brand_prompt: Prompt = load_prompt(BRAND_PROMPT, prompts_dir)
         self._versions_synced = False
@@ -461,6 +538,19 @@ class Agent:
         meta: dict[str, object] | None = None,
     ) -> AgentReply:
         """`meta` is stored with the customer's message (e.g. the email's Message-ID)."""
+        with span("agent.turn", conversation_id=conversation_id) as current:
+            reply = self._handle_turn(conversation_id, customer_message, listener, meta)
+            current.set_attribute("agent.status", reply.status)
+            current.set_attribute("agent.replied", reply.replied)
+            return reply
+
+    def _handle_turn(
+        self,
+        conversation_id: str,
+        customer_message: str,
+        listener: TurnListener | None,
+        meta: dict[str, object] | None,
+    ) -> AgentReply:
         start = time.perf_counter()
         customer_message = customer_message.strip()
         self._sync_versions_once()
@@ -535,8 +625,12 @@ class Agent:
             return AgentReply(text="", status=state.status, trace_id=trace_id, replied=False)
         else:
             state.status = "open"  # a resolved conversation reopens on a new request...
+            self._check_injection(turn)
             try:
-                text = self._run(turn)
+                limit = self._limit(turn)
+                text = limit if limit is not None else self._run(turn)
+            except LLMUnavailableError as exc:
+                text = self._outage(turn, exc)
             except Exception as exc:
                 trace.error = f"{type(exc).__name__}: {redact(str(exc))[:300]}"
                 trace.reply_source = "fallback"
@@ -570,6 +664,47 @@ class Agent:
             citations=cited,
             message_id=reply_id,
         )
+
+    def _check_injection(self, turn: _Turn) -> None:
+        """Record (not block) a message that looks like prompt injection; see
+        `baton.runtime.injection` for why detection is for review only."""
+        found = detect_injection(turn.customer_message)
+        if found:
+            metrics.INJECTION_SUSPECTED.inc()
+            reason = "suspected prompt injection: " + ", ".join(found)
+            self._record(turn, _decision("prompt_injection", "allow", reason))
+            log.warning(
+                "prompt_injection_suspected",
+                conversation_id=turn.state.conversation_id,
+                patterns=found,
+            )
+
+    def _limit(self, turn: _Turn) -> str | None:
+        """The demo limit message when this turn is over a limit (no model call), else None."""
+        if self.max_turns and turn.state.turn_count > self.max_turns:
+            reason = f"over {self.max_turns} customer messages in this conversation"
+            self._record(turn, _decision("turn_limit", "block", reason))
+            metrics.DEMO_LIMITS.labels("turns").inc()
+            turn.trace.reply_source = "limit"
+            return TURN_LIMIT_REPLY
+        if self.budget is not None and self.budget.exhausted():
+            self._record(turn, _decision("daily_budget", "block", "daily token budget used up"))
+            metrics.DEMO_LIMITS.labels("daily_budget").inc()
+            turn.trace.reply_source = "limit"
+            return DEMO_LIMIT_REPLY
+        return None
+
+    def _outage(self, turn: _Turn, exc: LLMUnavailableError) -> str:
+        """The model is down: apologise and hand the conversation to a human. The handoff
+        summary falls back to the deterministic one (its model call fails fast too)."""
+        turn.trace.error = f"LLMUnavailableError: {exc}"
+        reason = "the AI model was unavailable"
+        self._record(turn, _decision("llm_unavailable", "escalate", reason))
+        turn.trace.reply_source = "escalation"
+        turn.escalation = None
+        turn.llm = _MeteredLLM(_Unavailable(), turn.trace)  # summary without another wait
+        self._handoff(turn, reason)
+        return OUTAGE_REPLY
 
     @staticmethod
     def _is_goodbye(turn: _Turn) -> bool:
@@ -700,14 +835,23 @@ class Agent:
         self._record(turn, decision)
 
         turn.store_calls += 1
-        ctx = ToolContext(customer_id=state.customer_ref if state.verified else None)
+        ctx = ToolContext(
+            customer_id=state.customer_ref if state.verified else None,
+            idempotency_key=idempotency_key(state, call)
+            if self.registry.get(call.name).side_effect
+            else None,
+        )
         if call.name == "create_refund":
             refund = self._refund_guardrail(turn, call, ctx)
             if refund is not None and refund.action != "allow":
                 return self._blocked_call(turn, call, refund)
 
         start = time.perf_counter()
-        outcome = self.tools.execute(call.name, call.input, ctx)
+        with span("tool.call", tool=call.name) as current:
+            outcome = self.tools.execute(call.name, call.input, ctx)
+            current.set_attribute("tool.ok", outcome.ok)
+            if outcome.error is not None:
+                current.set_attribute("tool.error_code", outcome.error.code)
         latency = round((time.perf_counter() - start) * 1000, 1)
         self._observe(turn, call, outcome)
         turn.trace.tool_calls.append(
@@ -1261,6 +1405,9 @@ class Agent:
             reply_id = reply.id if reply else None
             trace_id = save_trace(session, trace, reply_id or message_id)
             release_turn(session, state.conversation_id, turn.lease)
+        metrics.observe_turn(trace.model_dump(mode="json"))
+        if self.budget is not None:
+            self.budget.add(trace.input_tokens + trace.output_tokens)
         log.info(
             "agent_turn",
             conversation_id=state.conversation_id,

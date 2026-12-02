@@ -24,17 +24,18 @@ import { Insights } from "./Insights";
 import { Simulations } from "./Simulations";
 import { Watchtower } from "./Watchtower";
 
-type Auth = { state: "checking" } | { state: "out"; reason?: string } | { state: "in"; name: string };
+type Me = { name: string; role: "admin" | "agent" };
+type Auth = { state: "checking" } | { state: "out"; reason?: string } | ({ state: "in" } & Me);
 
-function Login({ reason, onIn }: { reason?: string; onIn: (name: string) => void }) {
-  const [name, setName] = useState("");
-  const [secret, setSecret] = useState("");
+export function Login({ reason, onIn }: { reason?: string; onIn: (me: Me) => void }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(reason ?? null);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await post("/ops/login", { name: name.trim(), secret });
-      onIn(name.trim());
+      await post("/ops/login", { username: username.trim(), password });
+      onIn(await api<Me>("/ops/me"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -42,10 +43,10 @@ function Login({ reason, onIn }: { reason?: string; onIn: (name: string) => void
   return (
     <form onSubmit={submit} className="mx-auto mt-24 w-80 space-y-3 rounded-lg border border-stone-200 bg-white p-6 shadow">
       <h1 className="text-lg font-semibold text-nw-800">Baton console</h1>
-      <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" className="w-full rounded border px-2 py-1.5 text-sm" aria-label="Name" />
-      <input value={secret} onChange={(e) => setSecret(e.target.value)} type="password" placeholder="Console secret" className="w-full rounded border px-2 py-1.5 text-sm" aria-label="Secret" />
+      <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Username" autoComplete="username" className="w-full rounded border px-2 py-1.5 text-sm" aria-label="Username" />
+      <input value={password} onChange={(e) => setPassword(e.target.value)} type="password" placeholder="Password" autoComplete="current-password" className="w-full rounded border px-2 py-1.5 text-sm" aria-label="Password" />
       {error && <p className="text-xs text-red-700">{error}</p>}
-      <button type="submit" disabled={!name.trim() || !secret} className="w-full rounded bg-nw-700 py-1.5 text-sm text-white disabled:opacity-40">
+      <button type="submit" disabled={!username.trim() || !password} className="w-full rounded bg-nw-700 py-1.5 text-sm text-white disabled:opacity-40">
         Log in
       </button>
     </form>
@@ -222,15 +223,15 @@ export function Console() {
   };
 
   useEffect(() => {
-    api<{ name: string }>("/ops/me").then(
-      (me) => setAuth({ state: "in", name: me.name }),
+    api<Me>("/ops/me").then(
+      (me) => setAuth({ state: "in", ...me }),
       (e: unknown) =>
         setAuth({ state: "out", reason: e instanceof ApiError && e.status === 503 ? e.message : undefined }),
     );
   }, []);
 
   if (auth.state === "checking") return null;
-  if (auth.state === "out") return <Login reason={auth.reason} onIn={(name) => setAuth({ state: "in", name })} />;
+  if (auth.state === "out") return <Login reason={auth.reason} onIn={(me) => setAuth({ state: "in", ...me })} />;
 
   const logout = async () => {
     await post("/ops/logout");
@@ -246,7 +247,9 @@ export function Console() {
             {TAB_LABELS[t]}
           </button>
         ))}
-        <span className="ml-auto text-sm text-nw-100">{auth.name}</span>
+        <span className="ml-auto text-sm text-nw-100">
+          {auth.name} <span className="text-xs opacity-75">({auth.role})</span>
+        </span>
         <button type="button" onClick={logout} className="text-sm text-nw-100 underline">
           Log out
         </button>
@@ -257,7 +260,7 @@ export function Console() {
           <AopBrowser />
         </div>
       )}
-      {tab === "simulations" && <Simulations />}
+      {tab === "simulations" && <Simulations canRerun={auth.role === "admin"} />}
       {tab === "watchtower" && <Watchtower />}
       {tab === "insights" && <Insights />}
     </div>

@@ -5,6 +5,7 @@ import pytest
 
 from baton.aop.cli import main
 from baton.config import get_settings
+from tests.dbutil import database_url
 
 REPO = Path(__file__).resolve().parents[2]
 AOPS = REPO / "aops"
@@ -79,10 +80,10 @@ def test_compile_records_versions_once(
 
     from baton.db import session
 
-    url = f"sqlite:///{(tmp_path / 'cli.db').as_posix()}"
+    url = database_url(tmp_path, "cli.db")
     cfg = Config(str(REPO / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO / "migrations"))
-    cfg.set_main_option("sqlalchemy.url", url)
+    cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))  # configparser escaping
     cfg.attributes["configure_logger"] = False
     command.upgrade(cfg, "head")
     monkeypatch.setenv("DATABASE_URL", url)
@@ -102,7 +103,7 @@ def test_compile_on_unmigrated_db_explains_what_to_run(
 ) -> None:
     from baton.db import session
 
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'empty.db').as_posix()}")
+    monkeypatch.setenv("DATABASE_URL", database_url(tmp_path, "empty.db"))
     get_settings.cache_clear()
     session.default_session_factory.cache_clear()
     try:

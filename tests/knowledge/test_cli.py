@@ -6,11 +6,12 @@ import pytest
 
 from baton.db import Base, make_engine
 from baton.knowledge import cli
+from tests.dbutil import database_url
 
 
 @pytest.fixture
 def database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
-    url = f"sqlite:///{(tmp_path / 'baton.db').as_posix()}"
+    url = database_url(tmp_path, "baton.db")
     monkeypatch.setenv("DATABASE_URL", url)
     return url
 

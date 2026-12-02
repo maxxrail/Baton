@@ -25,7 +25,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from starlette.datastructures import State
 
-from baton.api.auth import Operator
+from baton.api.auth import Admin, Operator
 from baton.config import Settings
 from baton.runtime.factory import AgentUnavailableError
 from baton.runtime.redact import redact
@@ -133,7 +133,9 @@ def rerun_state(request: Request, _operator: Operator) -> RerunState:
 
 
 @router.post("/rerun", status_code=202)
-def rerun(body: RerunIn, request: Request, operator: Operator) -> RerunState:
+def rerun(body: RerunIn, request: Request, admin: Admin) -> RerunState:
+    """Admins only: a live rerun calls the LLM, which costs money."""
+    operator = admin.name
     settings: Settings = request.app.state.settings
     suite = settings.sim_suite_dir
     try:

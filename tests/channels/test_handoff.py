@@ -81,7 +81,7 @@ def test_human_reply_is_delivered_by_email_in_the_same_thread(harness: Harness) 
     assert mail.to == AVA_EMAIL
     assert mail.in_reply_to == "<p2@mail.example>"  # answers the latest customer email
     assert mail.body.startswith("Sorted!")
-    assert "api, Northwind Goods Support" in mail.body  # signed by the operator
+    assert "key:test admin, Northwind Goods Support" in mail.body  # signed by the operator
     assert _roles(h, cid)[-1] == "human_agent"
 
 
@@ -159,7 +159,10 @@ def test_operator_can_take_over_an_open_conversation(harness: Harness) -> None:
     resp = h.client.post(f"/ops/conversations/{cid}/takeover", headers=OPS)
     assert resp.json()["status"] == "escalated"
     state = state_of(h.sessions, cid)
-    assert (state.assignee, state.escalation_reason) == ("api", "taken over by api")
+    assert (state.assignee, state.escalation_reason) == (
+        "key:test admin",
+        "taken over by key:test admin",
+    )
     reply = h.client.post(f"/conversations/{cid}/messages", json={"text": "hello?"}).json()
     assert reply["replied"] is False
 

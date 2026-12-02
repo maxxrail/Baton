@@ -11,12 +11,13 @@ from fastapi.testclient import TestClient
 
 from baton.api.app import create_app
 from baton.config import Settings
+from baton.db import make_session_factory
 from baton.sim.results import SimRun
 from baton.sim.runner import RunOptions, run_suite
+from tests.auth_support import AGENT_OPS, OPS, seed_auth
+from tests.dbutil import fresh_engine
 from tests.runtime.support import REPO
 
-SECRET = "console-test-secret"
-OPS = {"Authorization": f"Bearer {SECRET}"}
 CI = REPO / "evals" / "sims" / "ci"
 NOW = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
 
@@ -24,7 +25,6 @@ NOW = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
 def _settings(tmp_path: Path) -> Settings:
     return Settings(  # type: ignore[call-arg]
         _env_file=None,
-        baton_console_secret=SECRET,
         sim_reports_dir=tmp_path / "reports",
         sim_suite_dir=CI,
     )
@@ -42,7 +42,9 @@ def client(tmp_path: Path) -> TestClient:
         RunOptions(suite=CI, scripted=True, filter="ci_human_request,ci_kb_question"),
         now=NOW,
     )
-    app = create_app(settings)
+    sessions = make_session_factory(fresh_engine(tmp_path))
+    seed_auth(sessions)
+    app = create_app(settings, session_factory=sessions)
     app.state.sim_runner = _scripted
     return TestClient(app)
 
@@ -92,7 +94,7 @@ def test_rerun_a_scenario_in_the_background(client: TestClient) -> None:
     )
     assert resp.status_code == 202
     assert resp.json()["state"] == "running"
-    assert resp.json()["started_by"] == "api"
+    assert resp.json()["started_by"] == "key:test admin"
     done = _wait(client, "done")
     runs = client.get("/ops/sims", headers=OPS).json()
     assert runs[0]["id"] == done["run_id"]
@@ -137,11 +139,20 @@ def test_a_failed_rerun_reports_why(client: TestClient) -> None:
 
 def test_live_rerun_without_a_key_is_503(tmp_path: Path) -> None:
     """The default runner uses the real model; tests have no key, so it refuses up front."""
-    client = TestClient(create_app(_settings(tmp_path)))
+    sessions = make_session_factory(fresh_engine(tmp_path))
+    seed_auth(sessions)
+    client = TestClient(create_app(_settings(tmp_path), session_factory=sessions))
     resp = client.post("/ops/sims/rerun", json={"scenario_id": "ci_kb_question"}, headers=OPS)
     assert resp.status_code == 503
     assert "ANTHROPIC_API_KEY" in resp.json()["detail"]
     assert client.get("/ops/sims/rerun", headers=OPS).json()["state"] == "idle"
+
+
+def test_a_rerun_costs_money_so_agents_cannot_start_one(client: TestClient) -> None:
+    body = {"scenario_id": "ci_kb_question"}
+    resp = client.post("/ops/sims/rerun", json=body, headers=AGENT_OPS)
+    assert resp.status_code == 403
+    assert client.get("/ops/sims", headers=AGENT_OPS).status_code == 200  # reading is fine
 
 
 def test_report_csp_pins_the_reports_own_script(client: TestClient) -> None:

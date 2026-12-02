@@ -1,0 +1,19 @@
+# Scrape config for Baton's /metrics (Prometheus format). Load the alert rules beside it.
+#   docker run -p 9090:9090 -v $PWD/ops:/etc/prometheus prom/prometheus
+# For the Render deploy, replace the target with your service host and set the bearer token
+# to the METRICS_TOKEN Render generated (Dashboard -> baton -> Environment).
+global:
+  scrape_interval: 30s
+
+rule_files:
+  - alerts.yml
+
+scrape_configs:
+  - job_name: baton
+    metrics_path: /metrics
+    scheme: http
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/metrics_token   # leave out if METRICS_TOKEN is unset
+    static_configs:
+      - targets: ["host.docker.internal:8000"]
