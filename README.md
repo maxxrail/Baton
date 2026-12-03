@@ -7,7 +7,7 @@ reviews every conversation after.
 
 [![CI](https://github.com/maxxrail/Baton/actions/workflows/ci.yml/badge.svg)](https://github.com/maxxrail/Baton/actions/workflows/ci.yml)
 
-**Live demo:** *the link goes here once the Render deploy is up ([docs/DEPLOY.md](docs/DEPLOY.md))*.
+**Live demo:** <https://baton-65cq.onrender.com/demo-store.html> (hosted on Render; [docs/DEPLOY.md](docs/DEPLOY.md)).
 The chat widget sits on a fake store page at `/demo-store.html`. Try *"where is NW-10002? I'm
 ava.thompson@example.com, zip 98101"* or *"refund my order"*. The console (inbox, traces,
 Watchtower, insights) is behind a login. The demo resets nightly.
