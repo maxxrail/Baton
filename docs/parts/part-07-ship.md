@@ -1,7 +1,7 @@
 # Part 07 — Ship it
 
 ## Goal
-A live URL a recruiter can click, a README that sells the project in 30 seconds, and the operational basics a production agent needs.
+A live URL anyone can click, a README that sells the project in 30 seconds, and the operational basics a production agent needs.
 
 ## Scope
 1. **Containers**: multi-stage `Dockerfile` (API serves the built web app as static files), `docker-compose.yml` (api, mock-commerce, postgres). Keep `.dockerignore` tight (no .venv, evals/reports, node_modules, .env). Verify all migrations and tests pass against **Postgres** (add a CI job with a Postgres service).

@@ -79,10 +79,10 @@ Package is installed in editable mode by uv (src layout), so imports are `from b
 - Secrets only from env (`.env`, never committed). Keep `.env.example` current. pre-commit runs ruff + gitleaks; don't bypass it with `--no-verify`.
 - Prompts live in `prompts/`, never as long strings inside Python. Code loads them by name and records the version in traces.
 - No PII in logs: mask emails, phones, card-like numbers via `src/baton/runtime/redact.py`.
-- Prefer small, boring, readable code over clever abstractions. This repo is a portfolio piece: a reviewer at an AI company should be able to read any file and understand it.
+- Prefer small, boring, readable code over clever abstractions. Anyone reading the repo should be able to open any file and understand it.
 
 ## Claude Code setup (`.claude/`)
-- Slash commands: `/build-part NN`, `/continue-part NN`, `/verify`, `/review`, `/red-team [aop]`, `/sim [filter]`, `/status`, `/interview-prep NN`.
+- Slash commands: `/build-part NN`, `/continue-part NN`, `/verify`, `/review`, `/red-team [aop]`, `/sim [filter]`, `/status`.
 - Subagents: `code-reviewer` (reviews the diff against this file), `guardrail-red-teamer` (writes adversarial tests + sims), `eval-analyst` (reads simulation reports, groups failures, proposes fixes).
 - A PostToolUse hook runs ruff format + ruff check --fix on every Python file you edit, and sends leftover lint errors back to you. Fix them, don't fight it.
 - `.env` is denied for reads. Never print or commit secrets.

@@ -21,7 +21,7 @@ checked-in file can describe:
   [the bad-deploy runbook](../ops/runbooks/bad-deploy.md) relies on.
 
 What Fly does better: more regions, finer control over machines, and scale-to-zero that wakes
-up faster. A support demo that recruiters open a few times a day needs none of those, and it
+up faster. A support demo that visitors open a few times a day needs none of those, and it
 does need to answer quickly on the first click, so the web service is on an always-on plan.
 
 **Cost** at the Blueprint's plans: web service starter ($7), private service starter ($7),
