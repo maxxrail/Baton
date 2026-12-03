@@ -4,6 +4,7 @@ All notable changes to Baton. Format: [Keep a Changelog](https://keepachangelog.
 
 ## [Unreleased]
 ### Added
+- The live demo is up on Render: <https://baton-65cq.onrender.com/demo-store.html>; the README links to it.
 - README: a step-by-step *Using Baton* guide (install, start, chat with seeded test customers, console handoff and traces, Watchtower and Insights, simulations, other channels, reset, troubleshooting).
 ### Changed
 - Dropped the Loom walkthrough and `docs/DEMO_SCRIPT.md` from Part 07's scope; the README's demo GIF is the demo.
