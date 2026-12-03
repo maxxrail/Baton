@@ -15,7 +15,6 @@ A live URL a recruiter can click, a README that sells the project in 30 seconds,
    - `README.md`: one-line pitch, **live demo link**, 30–60s demo GIF (widget conversation + console trace panel), the **Simulations results table** from EVAL_REPORT.md near the top, architecture diagram (Mermaid), feature list mapped to concepts (AOPs, guardrails, simulations, Watchtower), quickstart (≤ 5 commands), tech stack, "what I'd build next".
    - `docs/ARCHITECTURE.md`: components, data flow for one turn, why guardrails live in code, trace schema, trade-offs made.
    - `docs/EVAL_REPORT.md` finalized.
-   - A short script for a 2–3 min Loom walkthrough in `docs/DEMO_SCRIPT.md`.
 
 ## Acceptance criteria
 - [ ] `docker compose up` brings up everything locally; tests pass against Postgres in CI.
