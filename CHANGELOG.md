@@ -3,6 +3,8 @@
 All notable changes to Baton. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). One entry per roadmap part.
 
 ## [Unreleased]
+### Added
+- README: a step-by-step *Using Baton* guide (install, start, chat with seeded test customers, console handoff and traces, Watchtower and Insights, simulations, other channels, reset, troubleshooting).
 ### Changed
 - The Northwind mock store now defaults to port 8300 (was 8100): `scripts/dev.py`, the `MOCK_COMMERCE_URL` default and `.env.example`. Override with `--mock-port`.
 
