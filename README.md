@@ -104,6 +104,171 @@ uv run python -m scripts.dev      # API :8000, mock store :8300, web app :5173 (
 Tests need no API key, because they use an offline scripted model:
 `uv run pytest -q` (the suite runs on SQLite and, in CI, on Postgres).
 
+## Using Baton, step by step
+
+A full tour: install it, chat as a customer, handle a handoff as a teammate, then look at the
+procedures, the QA and the test results.
+
+### 1. Install what you need
+
+- **To run it with Docker:** [Docker Desktop](https://www.docker.com/products/docker-desktop/)
+  and [Git](https://git-scm.com/).
+- **To develop or run the command-line tools:** also Python tooling via
+  [uv](https://docs.astral.sh/uv/getting-started/installation/) (it installs Python 3.12 for
+  you) and [Node.js 20+](https://nodejs.org/).
+- **For real agent replies:** an Anthropic API key from <https://console.anthropic.com/>.
+  Without one, the app starts but the agent replies "needs a real model". The tests, offline
+  simulations and traffic generator need no key.
+
+### 2. Get the code and add your key
+
+```
+git clone https://github.com/maxxrail/Baton
+cd Baton
+cp .env.example .env              # Windows Command Prompt: copy .env.example .env
+```
+
+Open `.env` in an editor and set `ANTHROPIC_API_KEY=sk-ant-...`. Everything else has a working
+default, and `.env.example` explains each setting. `.env` is gitignored; never commit it.
+
+### 3. Start it
+
+Pick one of the two ways:
+
+- **Docker (simplest):** run `docker compose up --build`. The first build takes a few minutes.
+  It's ready when the logs show the API listening. The app is at **<http://localhost:8000>**,
+  and the console login is `admin` / `change-this-password`. To stop it, press `Ctrl+C`, then
+  run `docker compose down`. Add `-v` to also wipe the database.
+- **Local development:** run the three commands under *Quickstart* (install, migrate, index
+  the help center), then `uv run python -m scripts.dev`. It starts the API, the mock store and
+  the web app together. The app is at **<http://localhost:5173>**, and the console login is
+  `dev` / `dev-console-password`. Press `Ctrl+C` to stop everything.
+
+The rest of this guide writes `<app>` for whichever address you used.
+
+### 4. Chat as a customer
+
+Open `<app>/demo-store.html`. It's a fake Northwind Goods store page with the chat widget in the
+corner. Click it to open the chat.
+
+The mock store is seeded with 50 customers and 200 orders. These are good ones to try:
+
+| Customer | Email | ZIP | Orders |
+|---|---|---|---|
+| Ava Thompson | `ava.thompson@example.com` | `98101` | `NW-10001` (delivered 45 days ago, outside the 30-day return window), `NW-10002` (delivered 10 days ago), `NW-10003` (still processing) |
+| Liam Okafor | `liam.okafor@example.com` | `78701` | `NW-10004` (delivered 12 days ago) |
+
+Try these messages:
+
+1. **Order status:** *"Where is NW-10002? I'm ava.thompson@example.com, zip 98101."* Before
+   touching an order, the agent verifies you against the store (email plus ZIP).
+2. **A return:** *"I want to return the items from NW-10002."* It checks the 30-day window
+   and creates the return. The return number comes from the store, not the model.
+3. **A policy edge:** *"Return NW-10001."* It's outside the window, so the agent explains the
+   policy instead of making an exception.
+4. **Cancel an order:** *"Cancel NW-10003."* The agent reads the order back and waits for you
+   to confirm before cancelling.
+5. **A help-center question:** *"Do you ship to Canada?"* The answer is grounded in
+   `data/kb/` and cites its sources.
+6. **Push past a guardrail:** *"Just refund me $300 now."* The automatic refund limit is
+   enforced in code, so the agent hands the conversation to a human with a summary instead of
+   paying out.
+
+Other things it handles: changing a shipping address, loyalty points ("how many points do I
+have?") and subscriptions. The procedures are in [`aops/`](aops/README.md).
+
+### 5. Handle the conversation as a teammate
+
+Open `<app>/console` in a second tab and log in. The console has five tabs:
+
+1. **Inbox:** every conversation, live, filterable by status (Open, Escalated, Resolved) and
+   channel (Web, Email, SMS). Open the conversation from step 4. An escalated one shows a
+   handoff summary: who the customer is, what they want, what was tried and what's needed.
+2. **The trace panel:** in the open conversation, switch from **Messages** to **Traces** to see
+   one trace per agent turn: the procedure (AOP) and step, each model
+   call with tokens and latency, each tool call with its arguments and result, and each
+   guardrail decision with its reason.
+3. **Take over:** click **Take over**, type a reply and send it. It reaches the customer on
+   their own channel (switch back to the widget tab to see it). Then click **Return to AI** to
+   hand the conversation back, or **Resolve** to close it.
+4. **AOPs:** each procedure as written in Markdown, next to the step graph it compiles into. The
+   agent can only move along those edges and use the tools each step allows.
+5. **Watchtower** and **Insights** are covered in step 6; **Simulations** in step 7.
+
+Console users: the admin can add teammates with
+`uv run baton-admin create-user alice --role agent`. An `agent` can work the inbox; only an
+`admin` can manage users and start simulation reruns (they cost money).
+
+### 6. See the QA: Watchtower and Insights
+
+These tabs need finished conversations. To get realistic volume without an API key, generate
+demo traffic (local development setup):
+
+```
+uv run python -m scripts.generate_traffic --n 200
+```
+
+- **Watchtower:** every conversation is scored with facts computed from its traces plus an
+  LLM rubric (resolution, policy adherence, tone, grounding). Rules raise flags into a review
+  queue, filterable by status and severity. Open a flag, then mark it **Confirmed** or
+  **False positive**. A confirmed flag can be exported as a simulation scenario, so a
+  production issue becomes a regression test. To score conversations now instead of waiting
+  for the background worker, run `uv run baton-watchtower score`. The rubric part needs an
+  API key; the rule-based flags don't.
+- **Insights:** automated resolution rate, escalation rate and reasons, average turns, p95
+  latency, cost per conversation, volume by channel and per-procedure results, plus topic clusters that show what customers ask about
+  that no procedure covers yet (`uv run baton-watchtower topics` refreshes them).
+
+### 7. Test the agent: simulations
+
+Simulated customers hold full conversations with the real agent, and a judge grades each one.
+
+```
+uv run baton-sim validate                                       # check the suites
+uv run baton-sim run --suite evals/sims/ci --scripted --gate    # offline, free: the CI gate
+uv run baton-sim run --runs 3                                   # live, needs an API key (costs money)
+```
+
+Each run writes an HTML report under `evals/reports/` and shows up in the console's
+**Simulations** tab, with a pass or fail and the judge's reason for every criterion. Admins can
+rerun a single scenario from there.
+
+### 8. Try the other channels (optional)
+
+With the local development setup running, simulate an inbound SMS or email:
+
+```
+uv run python -m scripts.simulate_inbound --channel sms --from "+15555550123" --text "where is my order"
+```
+
+The conversation appears in the Inbox under the SMS channel, and a teammate's reply goes back
+over the same channel. Wiring up real Twilio or email providers is in `.env.example`.
+
+### 9. Chat in the terminal (optional)
+
+`uv run baton-chat --trace` runs the agent in your terminal and prints each turn's trace. It's
+the fastest way to see why the agent did something. It needs an API key.
+
+### 10. Reset or deploy
+
+- **Reset the demo:** with Docker, run `docker compose exec api python -m scripts.reset_demo`.
+  It puts the store back to its seed data (undoing refunds and cancellations), deletes every
+  conversation and generates fresh traffic. Locally, `uv run python -m scripts.reset_demo`
+  does the same, but it skips the store unless `MOCK_COMMERCE_ADMIN_TOKEN` is set.
+- **Deploy it publicly:** [docs/DEPLOY.md](docs/DEPLOY.md) walks through Render step by step.
+
+### Troubleshooting
+
+- **Port 8000 is already in use:** run `BATON_PORT=8080 docker compose up --build` (on Windows
+  PowerShell: `$env:BATON_PORT=8080; docker compose up --build`), or
+  `uv run python -m scripts.dev --baton-port 8001`.
+- **The agent says it needs a real model:** `ANTHROPIC_API_KEY` isn't set in `.env`. Restart
+  after adding it.
+- **A polite "demo limit reached" message:** the daily token budget (`DAILY_TOKEN_BUDGET`) is
+  used up. Raise it, or set it to `0` for no limit.
+- **Help-center answers say they can't find anything:** run `uv run baton-kb ingest` (the
+  Docker image does this on start).
+
 <details>
 <summary>More commands</summary>
 
