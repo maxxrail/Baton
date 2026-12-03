@@ -138,7 +138,6 @@ Deployed with Docker on Render.
 - [docs/DEPLOY.md](docs/DEPLOY.md): deploying to Render step by step; [ops/](ops/README.md) has
   the dashboards, alerts and runbooks
 - [SECURITY.md](SECURITY.md): the threat model, controls, and how to report a vulnerability
-- [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md): a 2–3 minute walkthrough
 - [docs/PROGRESS.md](docs/PROGRESS.md): the build log, decisions, and known gaps
 
 ## What I'd build next

@@ -4,6 +4,7 @@ All notable changes to Baton. Format: [Keep a Changelog](https://keepachangelog.
 
 ## [Unreleased]
 ### Changed
+- Dropped the Loom walkthrough and `docs/DEMO_SCRIPT.md` from Part 07's scope; the README's demo GIF is the demo.
 - The Northwind mock store now defaults to port 8300 (was 8100): `scripts/dev.py`, the `MOCK_COMMERCE_URL` default and `.env.example`. Override with `--mock-port`.
 
 ## [Part 07] - 2026-12-02 — Ship it
