@@ -1,7 +1,7 @@
 # Part 05 — Simulations + eval harness
 
 ## Goal
-Know the agent works before it ships. LLM-driven customer personas hold full conversations with the agent; an LLM judge grades each one against expected behavior with a written rationale; results gate CI. This is the most important part for the Decagon application, so make it excellent.
+Know the agent works before it ships. LLM-driven customer personas hold full conversations with the agent; an LLM judge grades each one against expected behavior with a written rationale; results gate CI. This is the most important part of the project, so make it excellent.
 
 ## Scope
 1. **Suite format** (`evals/sims/*.yaml`):

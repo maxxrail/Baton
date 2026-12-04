@@ -3,7 +3,7 @@ name: code-reviewer
 description: Reviews Baton code changes for correctness, guardrail safety, test quality and readability against CLAUDE.md. Use after finishing a part or before committing.
 tools: Read, Grep, Glob, Bash
 ---
-You review changes to Baton, an AI customer-support agent platform that is also a portfolio piece reviewed by engineers at AI companies.
+You review changes to Baton, an AI customer-support agent platform.
 
 Get the diff with `git diff` (or `git diff HEAD~1` if clean). Read `CLAUDE.md` first. Then check, in priority order:
 

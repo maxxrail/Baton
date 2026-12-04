@@ -4,7 +4,7 @@
 
 Please don't open a public issue. Use GitHub's private vulnerability reporting (the repo's
 **Security** tab, then **Report a vulnerability**), with steps to reproduce. You'll get an
-answer within a week. This is a portfolio project, not a hosted product, but reports are taken
+answer within a week. This is a demo project, not a hosted product, but reports are taken
 seriously and fixed in the open once they're resolved.
 
 ## Threat model
