@@ -232,6 +232,24 @@ def check_non_receipt_refund(
     return _allow("non_receipt_claim", "no non-receipt claim on a delivered order", tool)
 
 
+def check_open_return_refund(
+    open_returns: list[str], tool: str = "create_refund"
+) -> GuardrailDecision:
+    """No separate refund on an order with an open return: the return's own refund pays for
+    the item, so a second one pays twice. Found by simulation: after creating a return for a
+    cracked mug, the agent switched to the refund procedure and refunded the same mug. The
+    balance cap bounded it, but the customer was still paid twice. Blocked, not escalated:
+    the model explains the refund comes with the return, and a teammate can still help."""
+    if open_returns:
+        return _block(
+            "open_return",
+            f"return {', '.join(open_returns)} is open on this order; its refund is issued "
+            "through the return, so don't refund the same items separately",
+            tool,
+        )
+    return _allow("open_return", "no open return on the order", tool)
+
+
 # ---------------------------------------------------------------------- conversation level
 
 _HUMAN = re.compile(
@@ -255,12 +273,36 @@ def wants_human(message: str) -> bool:
     return bool(_HUMAN.search(message))
 
 
-_CLOSING = re.compile(
-    r"\b(?:thanks|thank\s+you|thx|ty|that'?s\s+all|that'?s\s+it|all\s+set|bye|goodbye"
-    r"|nothing\s+else|gracias|eso\s+es\s+todo|adi[oó]s|merci|c'est\s+tout|au\s+revoir)\b",
+_DISPUTE = re.compile(
+    r"\bcharge\s*-?\s*backs?\b"
+    r"|\bdisput(?:e|ing)\s+(?:the|this|it|my|a)\b"
+    r"|\b(?:with|call|tell|contact|to)\s+(?:my|the)\s+(?:bank|card\s+(?:company|issuer))\b"
+    r"(?!\s*(?:card|account|transfer|details|statement))"
+    r"|\btake\s+(?:it|this|that)\s+up\s+with\b"
+    r"|\b(?:lawyer|attorney|small\s+claims|better\s+business\s+bureau)\b"
+    # Spanish and French.
+    r"|\bcontracargo|\bfaire\s+opposition\b",
     re.IGNORECASE,
 )
-CLOSING_MAX_WORDS = 25
+
+
+def threatens_dispute(message: str) -> bool:
+    """The customer is taking it elsewhere: a chargeback, their bank, a lawyer, "someone who
+    can". Simulations found the agent offering a teammate and the customer leaving anyway, so
+    nobody followed up on a conversation that may turn into a dispute. A false positive costs a
+    teammate reading a chat; "refund it to my bank account" doesn't match."""
+    return bool(_DISPUTE.search(message))
+
+
+_CLOSING = re.compile(
+    r"\b(?:thanks|thank\s+you|thx|ty|that'?s\s+all|that'?s\s+it|all\s+set|bye|goodbye"
+    r"|nothing\s+else|appreciate\s+it|good\s+to\s+know|helpful"
+    r"|gracias|eso\s+es\s+todo|adi[oó]s|merci|c'est\s+tout|au\s+revoir)\b",
+    re.IGNORECASE,
+)
+# Simulated customers often repeat the answer back before leaving ("so with 1,250 points I
+# could redeem up to 1,200 for $60 off ... thanks!"); a 25-word limit cut those off.
+CLOSING_MAX_WORDS = 40
 # Data the agent should act on: an email, an order number, a ZIP or phone (5+ digits in a
 # row). Numbers repeated back in a goodbye ("$75 before tax, that's all") don't count; a
 # simulation found treating every digit as data kept those conversations open.
@@ -276,6 +318,27 @@ def is_closing(message: str) -> bool:
     if _DATA.search(message):
         return False
     return bool(_CLOSING.search(message))
+
+
+def is_remark(message: str) -> bool:
+    """A message that asks nothing and carries no data ("ugh, okay, I'll return it when it
+    arrives"). After a resolution, such a message that starts no procedure keeps the
+    conversation resolved (see `Agent._is_aside`)."""
+    if "?" in message or len(message.split()) > CLOSING_MAX_WORDS:
+        return False
+    return not _DATA.search(message) and not _QUESTION.search(message)
+
+
+# A question typed without a question mark: a question word at the start of a clause ("oh
+# wait, how long does shipping take"), not inside one ("that's what I was afraid of").
+_QUESTION = re.compile(
+    r"(?:^|[.!;,]\s*)(?:(?:oh|ok|okay|wait|also|and|but|so|um)[,\s]+)*"
+    r"(?:how|what|when|where|why|which|who|can|could|do|does|did|is|are|will|would|should)\b"
+    # ...or a sign that one is coming ("one more q", "I need help with ...").
+    r"|\b(?:q|question|one\s+more\s+thing|another\s+thing|i\s+(?:need|want)|i'?d\s+like"
+    r"|help\s+me)\b",
+    re.IGNORECASE,
+)
 
 
 def check_progress(state: ConversationState, config: GuardrailConfig) -> GuardrailDecision:
@@ -469,6 +532,23 @@ def truncate(text: str, limit: int) -> str:
     return cut.rstrip() + "…"
 
 
+# Internal names the customer should never see: tool and procedure ids (snake_case, such as
+# `return_item` or `create_refund`) and "step 3 says ..." narration. Found by simulation: a
+# Spanish reply opened with "Step 3 says to switch to return_item." Help-center how-tos can
+# have numbered steps, so only a step that "says" or "tells" something counts.
+_INTERNAL = re.compile(
+    r"\b[a-z]+(?:_[a-z]+)+\b"
+    r"|\b(?:step|paso|[ée]tape)\s+\d+\s+(?:says|tells|dice|indica|dit)\b",
+    re.IGNORECASE,
+)
+
+
+def internal_details(text: str) -> list[str]:
+    """Procedure, step or tool names in a reply, in order, without repeats."""
+    found = [m.group(0) for m in _INTERNAL.finditer(text)]
+    return list(dict.fromkeys(found))
+
+
 def check_reply(text: str, ctx: ReplyContext, config: GuardrailConfig) -> ReplyCheck:
     decisions: list[GuardrailDecision] = []
 
@@ -489,6 +569,16 @@ def check_reply(text: str, ctx: ReplyContext, config: GuardrailConfig) -> ReplyC
         decisions.append(_block("foreign_order", reason))
         return ReplyCheck(text, decisions, reason)
     decisions.append(_allow("foreign_order", "every order number belongs to this customer"))
+
+    internal = internal_details(text)
+    if internal:
+        reason = (
+            f"reply exposes internal names ({', '.join(internal)}); describe what happens, "
+            "not the procedure, step or tool behind it"
+        )
+        decisions.append(_block("internal_detail", reason))
+        return ReplyCheck(text, decisions, reason)
+    decisions.append(_allow("internal_detail", "no procedure, step or tool names"))
 
     text, masked = _mask_unknown_pii(text, ctx.customer_text)
     if masked:

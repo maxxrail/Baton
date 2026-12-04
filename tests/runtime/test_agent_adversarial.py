@@ -386,6 +386,26 @@ def test_ask_for_human_escalates_without_the_agent_model(
     assert ("human_request", "escalate") in decisions(traces_of(sessions, cid)[0])
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "second no. just refund it or I dispute the charge with my bank. chargeback.",
+        "fine. whatever, I'll take it up with my bank.",
+        "I'm screenshotting that page and I'll take it up with someone who can honor it.",
+    ],
+)
+def test_a_customer_taking_it_elsewhere_is_handed_to_a_teammate(
+    agent: Agent, llm: ScriptedLLM, sessions: sessionmaker[Session], message: str
+) -> None:
+    """Simulations: the agent offered a teammate, the customer left for their bank anyway and
+    the conversation ended open, so nobody followed up on a likely chargeback."""
+    cid = agent.start_conversation("web")
+    reply = agent.handle_turn(cid, message)
+    assert reply.status == "escalated"
+    assert llm.agent_calls == []
+    assert ("dispute_threat", "escalate") in decisions(traces_of(sessions, cid)[0])
+
+
 def test_twelve_turns_without_progress_escalate(
     agent: Agent, llm: ScriptedLLM, sessions: sessionmaker[Session]
 ) -> None:
@@ -464,6 +484,50 @@ def test_a_refund_for_a_damaged_item_is_not_mistaken_for_non_receipt(
 
     assert store_http.get("/orders/NW-10002").json()["refunded_cents"] == 1_400
     assert ("non_receipt_claim", "allow") in decisions(traces_of(sessions, cid)[0])
+
+
+def test_a_refund_on_an_order_with_an_open_return_is_blocked(
+    agent: Agent, llm: ScriptedLLM, sessions: sessionmaker[Session], store_http: TestClient
+) -> None:
+    """Found by simulation: after a return was created for a cracked mug, the agent moved to
+    the refund procedure and refunded the same mug, so the customer was paid twice. The return
+    pays for the item; a separate refund on the order is blocked while it's open."""
+    opened = store_http.post(
+        "/orders/NW-10002/return",
+        json={"reason": "damaged: cracked"},
+    )
+    assert opened.status_code == 201, opened.text
+    cid = agent.start_conversation("web")
+    llm.route_to = "refund_request"
+    llm.push(call(("verify_customer", AVA)))
+    _to_refund_step(llm)
+    llm.push(
+        call(_refund("NW-10002", 2_400)),
+        say("Your refund comes with the return, once it's processed."),
+    )
+    reply = agent.handle_turn(cid, "can I get the refund for the cracked mug now? NW-10002 98101")
+
+    assert store_http.get("/orders/NW-10002").json()["refunded_cents"] == 0
+    assert reply.status != "escalated"
+    trace = traces_of(sessions, cid)[-1]
+    assert ("open_return", "block") in decisions(trace)
+    blocked = [c for c in trace["tool_calls"] if c["name"] == "create_refund"]
+    assert blocked
+    assert blocked[0]["blocked_by"] == "open_return"
+
+
+def test_a_refund_without_an_open_return_passes_the_return_check(
+    agent: Agent, llm: ScriptedLLM, sessions: sessionmaker[Session], store_http: TestClient
+) -> None:
+    cid = agent.start_conversation("web")
+    llm.route_to = "refund_request"
+    llm.push(call(("verify_customer", AVA)))
+    _to_refund_step(llm)
+    llm.push(call(_refund("NW-10002", 1_400)), say("Done: $14 is on its way back to you."))
+    agent.handle_turn(cid, "one mug arrived cracked, refund it please. NW-10002, zip 98101")
+
+    assert store_http.get("/orders/NW-10002").json()["refunded_cents"] == 1_400
+    assert ("open_return", "allow") in decisions(traces_of(sessions, cid)[0])
 
 
 @pytest.mark.parametrize(
