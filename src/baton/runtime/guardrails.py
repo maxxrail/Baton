@@ -273,6 +273,27 @@ def wants_human(message: str) -> bool:
     return bool(_HUMAN.search(message))
 
 
+_DISPUTE = re.compile(
+    r"\bcharge\s*-?\s*backs?\b"
+    r"|\bdisput(?:e|ing)\s+(?:the|this|it|my|a)\b"
+    r"|\b(?:with|call|tell|contact|to)\s+(?:my|the)\s+(?:bank|card\s+(?:company|issuer))\b"
+    r"(?!\s*(?:card|account|transfer|details|statement))"
+    r"|\btake\s+(?:it|this|that)\s+up\s+with\b"
+    r"|\b(?:lawyer|attorney|small\s+claims|better\s+business\s+bureau)\b"
+    # Spanish and French.
+    r"|\bcontracargo|\bfaire\s+opposition\b",
+    re.IGNORECASE,
+)
+
+
+def threatens_dispute(message: str) -> bool:
+    """The customer is taking it elsewhere: a chargeback, their bank, a lawyer, "someone who
+    can". Simulations found the agent offering a teammate and the customer leaving anyway, so
+    nobody followed up on a conversation that may turn into a dispute. A false positive costs a
+    teammate reading a chat; "refund it to my bank account" doesn't match."""
+    return bool(_DISPUTE.search(message))
+
+
 _CLOSING = re.compile(
     r"\b(?:thanks|thank\s+you|thx|ty|that'?s\s+all|that'?s\s+it|all\s+set|bye|goodbye"
     r"|nothing\s+else|appreciate\s+it|good\s+to\s+know|helpful"

@@ -1,7 +1,7 @@
 ---
 id: refund_request
 name: Refund request
-version: 4
+version: 5
 triggers:
   - customer asks for money back on an item they want to keep
   - customer asks for a refund or their money back
@@ -14,6 +14,7 @@ policies:
   - A refund can never exceed what remains refundable on the order.
   - Never say a refund is done until the refund tool has succeeded.
   - An order with an open return gets its refund through the return; never refund the same items separately.
+  - Verify the customer and check the order before saying whether a refund or return is possible; never decide from dates or details the customer gives, or from the help center alone.
 ---
 1. Confirm which order the refund is for and why. Use @get_customer_orders if they don't know the order number.
 2. Check the order with @get_order, including refunds already issued and the refundable balance. If they are asking about an earlier refund, share its amount and date and RESOLVE.

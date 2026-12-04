@@ -22,9 +22,9 @@ def test_ingest_is_idempotent_and_search_explains_ranking(
     Base.metadata.create_all(make_engine(database))
     assert cli.main(["ingest"]) == 0
     first = capsys.readouterr().out
-    assert "28 articles, 30 chunks: 30 embedded" in first
+    assert "29 articles, 31 chunks: 31 embedded" in first
     assert cli.main(["ingest"]) == 0
-    assert "0 embedded, 30 unchanged, 0 removed" in capsys.readouterr().out
+    assert "0 embedded, 31 unchanged, 0 removed" in capsys.readouterr().out
 
     assert cli.main(["search", "is shipping free over 50 dollars?", "-k", "3"]) == 0
     out = capsys.readouterr().out

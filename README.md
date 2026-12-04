@@ -71,7 +71,7 @@ the trace schema and the trade-offs are in [docs/ARCHITECTURE.md](docs/ARCHITECT
 |---|---|---|
 | **AOPs** (agent operating procedures) | Procedures in plain-English Markdown, compiled into a validated step graph with per-step prompts and tool allow-lists. Bad AOPs fail with 10 kinds of clear diagnostics. 8 Northwind procedures. | [`aops/`](aops/README.md), `src/baton/aop/` |
 | **Guardrails in code** | Identity gate, refund caps, scoping to the verified customer, a per-step tool allow-list, reply checks, and escalation rules. Each is proven by adversarial tests showing the model can't talk its way past it. | `src/baton/runtime/guardrails.py` |
-| **Grounded answers** | 28 help-center articles, hybrid BM25 + embedding retrieval (recall@5 0.969), citations, and a sentence-level grounding judge that fails closed. | `src/baton/knowledge/` |
+| **Grounded answers** | 29 help-center articles, hybrid BM25 + embedding retrieval (recall@5 0.969), citations, and a sentence-level grounding judge that fails closed. | `src/baton/knowledge/` |
 | **Omnichannel + handoff** | Web chat, email and SMS all go through one service. A human takes over in the console, replies on the customer's own channel, and hands back. | `src/baton/channels/`, `web/` |
 | **Simulations** | Persona-driven test suites, a calibrated LLM judge, pass^k, an offline HTML report, a CI regression gate, and LLM-drafted scenarios. | `src/baton/sim/`, `evals/sims/` |
 | **Watchtower** | Scores every conversation (facts from traces plus an LLM rubric). Rules flag issues into a review queue, and a confirmed issue exports as a simulation scenario. Topic clustering, and an insights dashboard. | `src/baton/watchtower/` |

@@ -386,6 +386,26 @@ def test_ask_for_human_escalates_without_the_agent_model(
     assert ("human_request", "escalate") in decisions(traces_of(sessions, cid)[0])
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "second no. just refund it or I dispute the charge with my bank. chargeback.",
+        "fine. whatever, I'll take it up with my bank.",
+        "I'm screenshotting that page and I'll take it up with someone who can honor it.",
+    ],
+)
+def test_a_customer_taking_it_elsewhere_is_handed_to_a_teammate(
+    agent: Agent, llm: ScriptedLLM, sessions: sessionmaker[Session], message: str
+) -> None:
+    """Simulations: the agent offered a teammate, the customer left for their bank anyway and
+    the conversation ended open, so nobody followed up on a likely chargeback."""
+    cid = agent.start_conversation("web")
+    reply = agent.handle_turn(cid, message)
+    assert reply.status == "escalated"
+    assert llm.agent_calls == []
+    assert ("dispute_threat", "escalate") in decisions(traces_of(sessions, cid)[0])
+
+
 def test_twelve_turns_without_progress_escalate(
     agent: Agent, llm: ScriptedLLM, sessions: sessionmaker[Session]
 ) -> None:

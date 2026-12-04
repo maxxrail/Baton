@@ -107,6 +107,7 @@ from baton.runtime.guardrails import (
     check_verification_attempts,
     is_closing,
     is_remark,
+    threatens_dispute,
     truncate,
     wants_human,
 )
@@ -739,6 +740,10 @@ class Agent:
         if wants_human(turn.customer_message):
             self._record(turn, _decision("human_request", "escalate", "customer asked for a human"))
             return self._escalate(turn, "customer asked for a human")
+        if threatens_dispute(turn.customer_message):
+            reason = "customer is taking it elsewhere (chargeback, bank or similar)"
+            self._record(turn, _decision("dispute_threat", "escalate", reason))
+            return self._escalate(turn, reason)
         progress = check_progress(state, self.config)
         self._record(turn, progress)
         if progress.action == "escalate":
