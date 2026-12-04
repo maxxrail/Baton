@@ -195,7 +195,7 @@ def test_traces_and_usage_are_recorded_per_turn(bundle: AOPBundle, box: Sandbox)
     result = _sim(bundle).run_conversation(_ci("ci_return_inside_window"), 1, box)
     assert len(result.turns) == 3
     assert all(t.trace.get("conversation_id") for t in result.turns)
-    assert result.turns[1].trace["aop_ref"] == "return_item@4"
+    assert result.turns[1].trace["aop_ref"] == "return_item@5"
     assert result.tool_calls == 4  # lookup, verify, get_order, create_return (no control tools)
     assert result.tool_errors == 0
     assert result.agent_usage.input_tokens > 0

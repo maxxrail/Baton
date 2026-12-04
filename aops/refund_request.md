@@ -1,7 +1,7 @@
 ---
 id: refund_request
 name: Refund request
-version: 5
+version: 6
 triggers:
   - customer asks for money back on an item they want to keep
   - customer asks for a refund or their money back
@@ -18,7 +18,7 @@ policies:
 ---
 1. Confirm which order the refund is for and why. Use @get_customer_orders if they don't know the order number.
 2. Check the order with @get_order, including refunds already issued and the refundable balance. If they are asking about an earlier refund, share its amount and date and RESOLVE.
-3. If they want to send the item back, or the item arrived damaged, defective or wrong, that is a return: call switch_procedure with to return_item so the return procedure can create it. If the order already has an open return, explain that the refund is issued through that return, as its email says, and RESOLVE.
+3. If they want to send the item back, call switch_procedure with to return_item; a customer keeping a damaged or defective item can have a partial refund instead. If the order has an open return, explain that the refund comes through that return, as its email says, and RESOLVE.
 4. If nothing remains refundable on the order, explain what was already refunded and RESOLVE.
 5. Agree on the amount. If it is more than $100, explain that a teammate needs to approve it and ESCALATE.
 6. Issue it with @create_refund. Tell them the amount and that it takes 5-10 business days to appear. RESOLVE.

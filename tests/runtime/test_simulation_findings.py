@@ -136,7 +136,7 @@ def test_grounding_evidence_includes_the_procedures_steps(agent: Agent) -> None:
     )
     evidence = agent._evidence(turn)  # type: ignore[arg-type]
     procedure = next(e for e in evidence if e.source == "procedure")
-    assert "label and instructions are emailed" in procedure.text
+    assert "prepaid return label and packing instructions" in procedure.text
     assert "Returns are accepted within 30 days of delivery." in procedure.text
 
 
