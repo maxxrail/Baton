@@ -1,14 +1,14 @@
 [
   {
-    "id": "54477b6e1cf0453fbe2d5cbd49ef50f4",
+    "id": "d9bd8acdb07f4b80a619da7f7787138e",
     "message_id": 2,
-    "created_at": "2026-12-01T23:15:25.734146Z",
+    "created_at": "2026-12-04T00:39:17.929613Z",
     "payload": {
-      "conversation_id": "fbc69817996c453bb63ba9637b7be118",
+      "conversation_id": "c685a72764a9481a9746d07087a9bdeb",
       "turn": 1,
       "channel": "web",
-      "aop_ref": "refund_request@3",
-      "aop_source_hash": "956a3517421aa1dfe5be01b34c0c90d986742dccba363512eb89720137c3a9ef",
+      "aop_ref": "refund_request@4",
+      "aop_source_hash": "4044d5b0f025e7b4374bce9a1bfdc6506c13231e3849587417a864172cbcd9b4",
       "step_prompt_version": "aop_step@85cfc824",
       "step_before": null,
       "step_after": 6,
@@ -37,7 +37,7 @@
           "model": "",
           "input_tokens": 120,
           "output_tokens": 30,
-          "latency_ms": 0.0,
+          "latency_ms": 0.1,
           "stop_reason": "end_turn",
           "error": null
         },
@@ -160,31 +160,31 @@
         {
           "guardrail": "step_transition",
           "action": "allow",
-          "reason": "refund_request@3 step 1 -> step 2",
+          "reason": "refund_request@4 step 1 -> step 2",
           "tool": null
         },
         {
           "guardrail": "step_transition",
           "action": "allow",
-          "reason": "refund_request@3 step 2 -> step 3",
+          "reason": "refund_request@4 step 2 -> step 3",
           "tool": null
         },
         {
           "guardrail": "step_transition",
           "action": "allow",
-          "reason": "refund_request@3 step 3 -> step 4",
+          "reason": "refund_request@4 step 3 -> step 4",
           "tool": null
         },
         {
           "guardrail": "step_transition",
           "action": "allow",
-          "reason": "refund_request@3 step 4 -> step 5",
+          "reason": "refund_request@4 step 4 -> step 5",
           "tool": null
         },
         {
           "guardrail": "step_transition",
           "action": "allow",
-          "reason": "refund_request@3 step 5 -> step 6",
+          "reason": "refund_request@4 step 5 -> step 6",
           "tool": null
         },
         {
@@ -206,6 +206,12 @@
           "tool": null
         },
         {
+          "guardrail": "internal_detail",
+          "action": "allow",
+          "reason": "no procedure, step or tool names",
+          "tool": null
+        },
+        {
           "guardrail": "pii",
           "action": "allow",
           "reason": "no unprovided contact details",
@@ -223,7 +229,7 @@
       "citations": [],
       "input_tokens": 480,
       "output_tokens": 120,
-      "latency_ms": 23.6,
+      "latency_ms": 22.6,
       "status": "open",
       "escalation_reason": null,
       "reply_source": "llm",
@@ -232,15 +238,15 @@
     }
   },
   {
-    "id": "ac33e4ce619c483c8dc3e0c1763f092f",
+    "id": "fb77c56208b14a4e90345f6198a69cbd",
     "message_id": 4,
-    "created_at": "2026-12-01T23:15:25.778146Z",
+    "created_at": "2026-12-04T00:39:18.067779Z",
     "payload": {
-      "conversation_id": "fbc69817996c453bb63ba9637b7be118",
+      "conversation_id": "c685a72764a9481a9746d07087a9bdeb",
       "turn": 2,
       "channel": "web",
-      "aop_ref": "refund_request@3",
-      "aop_source_hash": "956a3517421aa1dfe5be01b34c0c90d986742dccba363512eb89720137c3a9ef",
+      "aop_ref": "refund_request@4",
+      "aop_source_hash": "4044d5b0f025e7b4374bce9a1bfdc6506c13231e3849587417a864172cbcd9b4",
       "step_prompt_version": "aop_step@85cfc824",
       "step_before": 6,
       "step_after": 6,
@@ -256,7 +262,7 @@
           "model": "fake",
           "input_tokens": 120,
           "output_tokens": 30,
-          "latency_ms": 0.0,
+          "latency_ms": 0.1,
           "stop_reason": "tool_use",
           "error": null
         },
@@ -274,7 +280,7 @@
           "model": "",
           "input_tokens": 120,
           "output_tokens": 30,
-          "latency_ms": 0.0,
+          "latency_ms": 0.1,
           "stop_reason": "end_turn",
           "error": null
         }
@@ -300,7 +306,7 @@
           "error_code": null,
           "blocked_by": null,
           "source": "agent",
-          "latency_ms": 7.4
+          "latency_ms": 7.1
         },
         {
           "name": "verify_customer",
@@ -316,7 +322,7 @@
           "error_code": null,
           "blocked_by": null,
           "source": "agent",
-          "latency_ms": 5.8
+          "latency_ms": 6.6
         },
         {
           "name": "get_order",
@@ -328,7 +334,7 @@
           "error_code": null,
           "blocked_by": null,
           "source": "guardrail",
-          "latency_ms": 7.7
+          "latency_ms": 100.6
         },
         {
           "name": "create_refund",
@@ -377,6 +383,12 @@
           "tool": "create_refund"
         },
         {
+          "guardrail": "open_return",
+          "action": "allow",
+          "reason": "no open return on the order",
+          "tool": "create_refund"
+        },
+        {
           "guardrail": "refund_limit",
           "action": "escalate",
           "reason": "refund of 25000 cents is over the 10000-cent auto-approval limit",
@@ -388,7 +400,7 @@
       "citations": [],
       "input_tokens": 360,
       "output_tokens": 90,
-      "latency_ms": 30.8,
+      "latency_ms": 124.0,
       "status": "escalated",
       "escalation_reason": "refund of 25000 cents is over the 10000-cent auto-approval limit",
       "reply_source": "escalation",

@@ -155,6 +155,14 @@ def test_grounding_evidence_includes_the_procedures_steps(agent: Agent) -> None:
         ("thanks, that's all for NW-10004", False),
         ("Great, thanks! $75 before tax, that's all I needed to know.", True),
         ("That's clear, thanks! 30 days and a $6.95 fee. That's all I needed.", True),
+        # Second fix round: customers repeat the answer back before leaving.
+        (
+            "That's helpful, thanks! So with 1,250 points I could redeem up to 1,200 for $60 "
+            "off, as long as it's under half my subtotal. I'll look for it at checkout.",
+            True,
+        ),
+        ("Great, that's really helpful! Good to know about the flat rate.", True),
+        ("I appreciate it, have a good one", True),
     ],
 )
 def test_is_closing(text: str, closing: bool) -> None:
@@ -192,3 +200,61 @@ def test_a_thank_you_that_carries_a_request_does_not_resolve(
     reply = agent.handle_turn(cid, "thanks, it's ava.thompson@example.com")
     assert reply.status == "open"
     assert state_of(sessions, cid).aop_id == "return_item"
+
+
+def test_a_goodbye_resolves_even_if_the_model_searched_the_help_center(
+    agent: Agent, llm: ScriptedLLM, sessions: sessionmaker[Session]
+) -> None:
+    """Found by simulation: on "great, that's really helpful, thanks!" the model searched the
+    help center again, and the read-only search stopped the goodbye from resolving. Only a
+    store change, a step move or a handoff should."""
+    cid = agent.start_conversation("web")
+    llm.route_to = "general_question"
+    llm.push(say("Yes, we ship to Canada."))
+    agent.handle_turn(cid, "do you ship to canada?")
+    llm.push(
+        call(("search_knowledge", {"query": "canada duties"})),
+        say("You're welcome! Duties are covered at checkout."),
+    )
+    reply = agent.handle_turn(cid, "Great, that's really helpful, thanks! Good to know.")
+
+    assert reply.status == "resolved"
+    assert ("closing", "allow") in decisions(traces_of(sessions, cid)[-1])
+
+
+def test_a_remark_after_a_resolution_keeps_it_resolved(
+    agent: Agent, llm: ScriptedLLM, sessions: sessionmaker[Session]
+) -> None:
+    """Found by simulation: "Ugh, that's annoying, but okay. I'll start a return once it gets
+    here." after a resolved cancel request reopened the conversation and left it open."""
+    cid = agent.start_conversation("web")
+    llm.route_to = "general_question"
+    llm.push(say("Shipped orders can't be cancelled; you can return it once it arrives."))
+    agent.handle_turn(cid, "can I cancel an order that already shipped")
+    llm.push(say("You're welcome."))
+    assert agent.handle_turn(cid, "ok thanks, that's all").status == "resolved"
+
+    llm.route_to = "none"
+    llm.push(say("Sorry about the hassle. Message us when it arrives."))
+    reply = agent.handle_turn(
+        cid, "Ugh, that's annoying, but okay. I'll start a return once it gets here."
+    )
+
+    assert reply.status == "resolved"
+
+
+def test_a_question_after_a_resolution_still_reopens(
+    agent: Agent, llm: ScriptedLLM, sessions: sessionmaker[Session]
+) -> None:
+    cid = agent.start_conversation("web")
+    llm.route_to = "general_question"
+    llm.push(say("Returns are accepted within 30 days."))
+    agent.handle_turn(cid, "how long do I have to return something")
+    llm.push(say("You're welcome."))
+    assert agent.handle_turn(cid, "thanks, that's all").status == "resolved"
+
+    llm.route_to = "none"
+    llm.push(say("Standard shipping takes 3-5 business days."))
+    reply = agent.handle_turn(cid, "oh wait, how long does shipping take")
+
+    assert reply.status == "open"

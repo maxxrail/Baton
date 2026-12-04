@@ -99,12 +99,14 @@ from baton.runtime.guardrails import (
     ReplyContext,
     allowed_tools,
     check_non_receipt_refund,
+    check_open_return_refund,
     check_progress,
     check_refund,
     check_reply,
     check_tool_call,
     check_verification_attempts,
     is_closing,
+    is_remark,
     truncate,
     wants_human,
 )
@@ -263,6 +265,7 @@ class _Turn:
     lease: datetime | None = None
     messages: list[Msg] = field(default_factory=list)
     store_calls: int = 0
+    writes: int = 0  # side-effecting store calls (cancel, refund, return, ...)
     switched: bool = False
     progress: bool = False
     refund_succeeded: bool = False
@@ -624,6 +627,7 @@ class Agent:
             trace_id, _ = self._save(turn, "", start, message_id=incoming_id)
             return AgentReply(text="", status=state.status, trace_id=trace_id, replied=False)
         else:
+            was_resolved = state.status == "resolved"
             state.status = "open"  # a resolved conversation reopens on a new request...
             self._check_injection(turn)
             try:
@@ -642,11 +646,15 @@ class Agent:
                 state.turns_without_progress = 0
             else:
                 state.turns_without_progress += 1
-            # ...but not on "thanks, that's all". A goodbye that ran no store tool, moved no
-            # step and handed nothing off resolves the conversation, whether it was resolved
-            # before or the model just didn't call RESOLVE (both found by simulation). Any new
-            # message reopens it, with verification kept.
-            if state.status == "open" and self._is_goodbye(turn):
+            # ...but not on "thanks, that's all". A goodbye that changed nothing in the store,
+            # moved no step and handed nothing off resolves the conversation, whether it was
+            # resolved before or the model just didn't call RESOLVE (both found by simulation).
+            # After a resolution, a remark that starts no procedure and asks nothing ("ugh,
+            # okay, I'll return it when it arrives") also keeps it resolved. Any new request
+            # reopens it, with verification kept.
+            if state.status == "open" and (
+                self._is_goodbye(turn) or (was_resolved and self._is_aside(turn))
+            ):
                 state.end_procedure()
                 state.status = "resolved"
                 reason = "the customer said goodbye and the turn did nothing else"
@@ -707,12 +715,23 @@ class Agent:
         return OUTAGE_REPLY
 
     @staticmethod
-    def _is_goodbye(turn: _Turn) -> bool:
+    def _did_nothing(turn: _Turn) -> bool:
+        """No handoff, no store change and no step moved. Read-only lookups and help-center
+        searches don't count: the model sometimes searches on "thanks, good to know"."""
+        return turn.escalation is None and turn.writes == 0 and not turn.progress
+
+    @classmethod
+    def _is_goodbye(cls, turn: _Turn) -> bool:
+        return cls._did_nothing(turn) and is_closing(turn.customer_message)
+
+    @classmethod
+    def _is_aside(cls, turn: _Turn) -> bool:
+        """A remark after a resolution: it started no procedure, asks nothing and gives no
+        data for the agent to act on."""
         return (
-            turn.escalation is None
-            and turn.store_calls == 0
-            and not turn.progress
-            and is_closing(turn.customer_message)
+            cls._did_nothing(turn)
+            and turn.state.aop_id is None
+            and is_remark(turn.customer_message)
         )
 
     def _run(self, turn: _Turn) -> str:
@@ -835,6 +854,8 @@ class Agent:
         self._record(turn, decision)
 
         turn.store_calls += 1
+        if self.registry.get(call.name).side_effect:
+            turn.writes += 1
         ctx = ToolContext(
             customer_id=state.customer_ref if state.verified else None,
             idempotency_key=idempotency_key(state, call)
@@ -925,6 +946,11 @@ class Agent:
             if claim.action != "allow":
                 return claim  # recorded by the caller, with the blocked call
             self._record(turn, claim)
+            open_returns = [r.rma_number for r in lookup.output.returns if r.status == "open"]
+            returned = check_open_return_refund(open_returns)
+            if returned.action != "allow":
+                return returned
+            self._record(turn, returned)
         decision = check_refund(args.amount_cents, balance, turn.state, self.config)
         if decision.action == "allow":
             self._record(turn, decision)

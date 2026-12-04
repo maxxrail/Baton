@@ -315,3 +315,28 @@ def test_truncation_never_leaves_half_a_citation_tag() -> None:
     out = truncate(text, 270)
     assert out.endswith("…")
     assert "[kb:" not in out
+
+
+# ---------------------------------------------------------------- internal names
+
+
+@pytest.mark.parametrize(
+    ("text", "blocked"),
+    [
+        # Found by simulation, inside a Spanish reply.
+        ("Step 3 says to switch to return_item.", True),
+        ("El paso 3 dice que cambie el procedimiento.", True),
+        ("I'll call create_refund for you now.", True),
+        ("Let me use switch_procedure to start a return.", True),
+        # Help-center how-tos, citations, order and tracking numbers are fine.
+        ("Step 2: rinse the skillet and dry it at once. [kb:cast-iron-care]", False),
+        ("Order NW-10002 shipped; tracking 1ZNW00000000001.", False),
+        ("Your return RMA-10002-1 is open.", False),
+    ],
+)
+def test_internal_names_in_a_reply_are_blocked(text: str, blocked: bool) -> None:
+    check = check_reply(text, _ctx(), CONFIG)
+    assert (check.blocked_reason is not None) is blocked
+    if blocked:
+        assert check.blocked_reason
+        assert "internal names" in check.blocked_reason
