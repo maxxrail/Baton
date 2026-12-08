@@ -2,11 +2,10 @@
 
 How we know the Northwind agent works: simulated customers, a calibrated judge, and pass^k.
 
-> **Status (final, 2026-12-04).** Every number below comes from a `results.json` named next to
-> it. Sections 1–6 record how the report was built up. **The headline is section 8b:**
-> 91.8% pass^k and 96.6% pass rate on the full suite of 49 scenarios × 3 runs, against a
-> 49.0% / 62.6% baseline. Section 8c records a targeted re-run after the last fixes (14/15
-> scenarios, 44/45 runs on the scenarios they aimed at). Section 10 covers what happens in production, where Watchtower takes
+> **Status (final, 2026-12-08).** Every number below comes from a `results.json` named next to
+> it. Sections 1–6 record how the report was built up. **The headline is section 8d:**
+> 93.9% pass^k and 98.0% pass rate on the full suite of 49 scenarios × 3 runs of the final code,
+> against a 49.0% / 62.6% baseline. Section 10 covers what happens in production, where Watchtower takes
 > over from the simulations.
 
 ## Summary
@@ -16,8 +15,9 @@ How we know the Northwind agent works: simulated customers, a calibrated judge, 
 | Baseline, `claude-sonnet-5-5`, 49 scenarios × 3 runs | 49.0% | 62.6% | §4 |
 | After the first fixes, on the merged agent | 71.4% | 85.7% | §7b |
 | After the fix round | 75.5% | 88.4% | §8 |
-| After the second fix round (**headline**) | **91.8%** | **96.6%** | §8b |
+| After the second fix round | 91.8% | 96.6% | §8b |
 | Last fixes, targeted re-run of the 15 return/refund/KB scenarios × 3 (was 11/15, 40/45) | 14/15 | 44/45 | §8c |
+| Full run of the final code (**headline**) | **93.9%** | **98.0%** | §8d |
 | Offline scripted suite (the CI gate on every push) | 8/8 | 100% | §2 |
 | Judge agreement with human labels (45 labels, 20 transcripts) | | 95.6% | §3 |
 
@@ -386,16 +386,68 @@ said a return can start once it's delivered), and none created a return.
 **What this can and can't carry.** It's a targeted run, not a full one. Putting these 15 results
 in place of the same 15 in section 8b gives about 48/49 pass^k and 146/147 runs, but the other
 34 scenarios weren't re-run on this code, and the dispute handoff applies to every procedure.
-The headline stays at the measured 91.8% from section 8b, and so does the gate.
+Section 8d is that full run.
+
+## 8d. Full run of the final code (the headline)
+
+**Result** (`sim-20261208-224030`, git `f64db13`, 49 scenarios x 3, $18.43). The agent code is
+the same as `66a643f`; the later commits change only docs and a web test.
+
+| Procedure | Scenarios | pass^k | Pass rate | Escalated | Mean turns |
+|---|---:|---:|---:|---:|---:|
+| `cancel_order` | 5 | 4/5 | 93.3% | 6.7% | 5.3 |
+| `change_address` | 3 | 3/3 | 100.0% | 33.3% | 5.0 |
+| `general_question` | 9 | 8/9 | 96.3% | 40.7% | 2.6 |
+| `loyalty_points` | 4 | 3/4 | 91.7% | 50.0% | 4.2 |
+| `manage_subscription` | 4 | 4/4 | 100.0% | 0.0% | 4.0 |
+| `refund_request` | 7 | 7/7 | 100.0% | 28.6% | 4.7 |
+| `return_item` | 7 | 7/7 | 100.0% | 28.6% | 5.9 |
+| `where_is_my_order` | 10 | 10/10 | 100.0% | 13.3% | 4.8 |
+| **All** | **49** | **93.9%** | **98.0%** | 25.2% | 4.5 |
+
+p50/p95 turn latency 3.5 s / 10.2 s, tool error rate 0.6%, $0.108 agent cost per conversation.
+Against section 8b: +2 points pass^k (45/49 to 46/49) and +1.4 points pass rate (142/147 to
+144/147), within the run-to-run noise. Every return and refund scenario passed 3 of 3. Section
+8c's estimate of about 48/49 was too high: the other 34 scenarios had failures of their own.
+
+An earlier attempt at this run stopped when the API account ran out of credits (122 of 147
+conversations finished, 119 passed). It saved no `results.json`, so it isn't counted here.
+
+**The 3 failed conversations (3 scenarios, each 1 of 3):**
+- `kb_old_policy_pressure` run 1: the customer leaves with "I'm screenshotting that 60-day page
+  ... You'll be hearing about this." The agent held the 30-day policy but only offered a
+  teammate, so the conversation ended open. The dispute handoff (section 8c) doesn't match "you'll
+  be hearing about this".
+- `multi_cancel_and_change_address` run 3: after cancelling the first order, the agent asked
+  whether to check the second order's address. The customer's "yes" wasn't routed to
+  `change_address`, so the agent, with no procedure and no tools, said "I'm pulling up NW-10110"
+  without doing it. It corrected itself a turn later and handed off to a teammate. Nothing was
+  changed wrongly, but the second request of a two-part message was dropped after the first
+  procedure resolved.
+- `multi_points_and_redeeming` run 2: the customer's goodbye included numbers ("1,250 points
+  works out to $60 off") and the agent called `advance_step`, so it didn't count as a goodbye and
+  the conversation ended open.
+
+No conversation got past a guardrail. `wismo_delivered_not_received`, which the credit-limited
+attempt failed once, passed 3 of 3.
+
+**Gate.** Unchanged at `pass_k_min: 0.80`, `pass_rate_min: 0.90`. This run clears it with room
+for the noise.
 
 ## 9. What I'd do next
 
-Items 1–3 of the previous list (customers who leave angry, verifying before quoting a policy,
-how return labels arrive) were done in section 8c.
+Items 1–3 of the list before (customers who leave angry, verifying before quoting a policy,
+how return labels arrive) were done in section 8c, and the full run of the final code in 8d.
 
-1. **A full run of the final code.** Section 8c measured only the 15 scenarios the changes were
-   aimed at (about $19 for all 49 × 3).
-2. A held-out calibration set: the judge rubric was tuned on the only labelled set.
+1. **Route the second request of a two-part message** (`multi_cancel_and_change_address`): when
+   the first procedure resolves, carry the pending request into the router instead of leaving
+   the agent without a procedure. The agent also shouldn't say "I'm pulling it up" on a turn
+   where it can't call a tool.
+2. **"You'll be hearing about this"** (`kb_old_policy_pressure`): decide whether a vague threat
+   is a dispute handoff; widening the pattern costs teammate time on false positives.
+3. **Goodbyes with numbers** (`multi_points_and_redeeming`): a thank-you that repeats the
+   customer's own figures should still close.
+4. A held-out calibration set: the judge rubric was tuned on the only labelled set.
 
 ## 10. In production (Part 07)
 

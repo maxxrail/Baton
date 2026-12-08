@@ -30,7 +30,7 @@ of its runs pass.
 |---|---:|---|
 | Offline and scripted (CI, every push): the model misbehaves on purpose and the runtime must stop it | 8 | **8/8 pass^k** |
 | Live baseline (`claude-sonnet-5-5`, k=3) | 49 | 49.0% pass^k, 62.6% pass rate |
-| Live, after the fixes the simulations found (the headline) | 49 | **91.8% pass^k, 96.6% pass rate** |
+| Live, after the fixes the simulations found (the headline) | 49 | **93.9% pass^k, 98.0% pass rate** |
 | Judge against 45 human labels | 20 transcripts | 95.6% agreement |
 
 The write-up covers the failure modes found, what changed, before-and-after numbers and how

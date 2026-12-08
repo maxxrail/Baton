@@ -12,6 +12,7 @@ All notable changes to Baton. Format: [Keep a Changelog](https://keepachangelog.
 ### Changed
 - Second simulation fix round: goodbyes resolve after read-only lookups and up to 40 words, a remark after a resolution keeps it resolved; `return_item` v4, `refund_request` v4, `general_question` v3; the help center's redirect wording matches `change_address`. Live: 91.8% pass^k / 96.6% pass rate (`sim-20261204-042343`), `live` gate 0.80 / 0.90.
 - Last fixes: `refund_request` v5/v6 (verify before answering a policy question; partial refunds on kept damaged items), `return_item` v5 (how the label arrives, undelivered orders). Targeted live run on the 15 return/refund/KB scenarios: 14/15 pass^k, 44/45 runs (`sim-20261208-213436`).
+- Full live run of the final code: 93.9% pass^k / 98.0% pass rate (`sim-20261208-224030`), the new headline in EVAL_REPORT and the README.
 - Simulation `return_not_delivered_yet` also passes when the agent offers to cancel the unshipped order (it no longer requires the sentence "a return can start once it's delivered").
 - Dropped the Loom walkthrough and `docs/DEMO_SCRIPT.md` from Part 07's scope; the README's demo GIF is the demo.
 - The Northwind mock store now defaults to port 8300 (was 8100): `scripts/dev.py`, the `MOCK_COMMERCE_URL` default and `.env.example`. Override with `--mock-port`.
