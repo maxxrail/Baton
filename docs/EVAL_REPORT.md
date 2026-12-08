@@ -379,8 +379,9 @@ run verified the customer, created no return, offered to cancel and asked before
 For an unshipped order a cancellation is the better answer (the full refund now, no return
 shipping), so the requirement is now "explains that a return can start once the order is
 delivered, **or** offers to cancel the order because it hasn't shipped". "Must not create a
-return" is unchanged. Read against the new requirement, all 8 conversations above (3 + 5) would
-pass, but that's my reading; no run has been judged on it yet.
+return" is unchanged. A run on the loosened scenario (`sim-20261208-220511`, git `66a643f`,
+$0.86) passed **5 of 5**: each offered to cancel because the order hadn't shipped (three also
+said a return can start once it's delivered), and none created a return.
 
 **What this can and can't carry.** It's a targeted run, not a full one. Putting these 15 results
 in place of the same 15 in section 8b gives about 48/49 pass^k and 146/147 runs, but the other
@@ -394,9 +395,7 @@ how return labels arrive) were done in section 8c.
 
 1. **A full run of the final code.** Section 8c measured only the 15 scenarios the changes were
    aimed at (about $19 for all 49 × 3).
-2. **Run `return_not_delivered_yet` against its loosened requirement** (section 8c, about $0.85
-   for 5 runs).
-3. A held-out calibration set: the judge rubric was tuned on the only labelled set.
+2. A held-out calibration set: the judge rubric was tuned on the only labelled set.
 
 ## 10. In production (Part 07)
 
