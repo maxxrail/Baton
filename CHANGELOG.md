@@ -4,11 +4,14 @@ All notable changes to Baton. Format: [Keep a Changelog](https://keepachangelog.
 
 ## [Unreleased]
 ### Added
+- Guardrail: a customer threatening a chargeback, dispute, their bank or a lawyer is handed to a teammate with a summary (`threatens_dispute`).
+- Help-center article `sending-a-return` (prepaid label, packing, drop-off).
 - Guardrails: no separate refund on an order with an open return (`check_open_return_refund`); replies that name tools or procedures or narrate steps are rewritten (`internal_details`).
 - The live demo is up on Render: <https://baton-65cq.onrender.com/demo-store.html>; the README links to it.
 - README: a step-by-step *Using Baton* guide (install, start, chat with seeded test customers, console handoff and traces, Watchtower and Insights, simulations, other channels, reset, troubleshooting).
 ### Changed
 - Second simulation fix round: goodbyes resolve after read-only lookups and up to 40 words, a remark after a resolution keeps it resolved; `return_item` v4, `refund_request` v4, `general_question` v3; the help center's redirect wording matches `change_address`. Live: 91.8% pass^k / 96.6% pass rate (`sim-20261204-042343`), `live` gate 0.80 / 0.90.
+- Last fixes: `refund_request` v5/v6 (verify before answering a policy question; partial refunds on kept damaged items), `return_item` v5 (how the label arrives, undelivered orders). Targeted live run on the 15 return/refund/KB scenarios: 14/15 pass^k, 44/45 runs (`sim-20261208-213436`).
 - Dropped the Loom walkthrough and `docs/DEMO_SCRIPT.md` from Part 07's scope; the README's demo GIF is the demo.
 - The Northwind mock store now defaults to port 8300 (was 8100): `scripts/dev.py`, the `MOCK_COMMERCE_URL` default and `.env.example`. Override with `--mock-port`.
 

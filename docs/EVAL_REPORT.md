@@ -5,7 +5,8 @@ How we know the Northwind agent works: simulated customers, a calibrated judge, 
 > **Status (final, 2026-12-04).** Every number below comes from a `results.json` named next to
 > it. Sections 1–6 record how the report was built up. **The headline is section 8b:**
 > 91.8% pass^k and 96.6% pass rate on the full suite of 49 scenarios × 3 runs, against a
-> 49.0% / 62.6% baseline. Section 10 covers what happens in production, where Watchtower takes
+> 49.0% / 62.6% baseline. Section 8c records a targeted re-run after the last fixes (14/15
+> scenarios, 44/45 runs on the scenarios they aimed at). Section 10 covers what happens in production, where Watchtower takes
 > over from the simulations.
 
 ## Summary
@@ -16,6 +17,7 @@ How we know the Northwind agent works: simulated customers, a calibrated judge, 
 | After the first fixes, on the merged agent | 71.4% | 85.7% | §7b |
 | After the fix round | 75.5% | 88.4% | §8 |
 | After the second fix round (**headline**) | **91.8%** | **96.6%** | §8b |
+| Last fixes, targeted re-run of the 15 return/refund/KB scenarios × 3 (was 11/15, 40/45) | 14/15 | 44/45 | §8c |
 | Offline scripted suite (the CI gate on every push) | 8/8 | 100% | §2 |
 | Judge agreement with human labels (45 labels, 20 transcripts) | | 95.6% | §3 |
 
@@ -25,7 +27,8 @@ not in the model. The ones that mattered most were policy mistakes the model mad
 confidently: refunding an order the customer said never arrived, and refunding mugs that were
 never sent back. Both are now handled in code (a guardrail and a named procedure switch, §8), and so is a
 third one the next run found, a refund on top of an open return (§8b),
-and covered by tests. No run in any suite got past a guardrail. **What the numbers can and can't carry:** one run of 49 scenarios has a
+and covered by tests. A customer who leaves for their bank or a chargeback is now handed to a
+teammate in code (§8c). No run in any suite got past a guardrail. **What the numbers can and can't carry:** one run of 49 scenarios has a
 standard deviation of about 6.5 points of pass^k, so read "about 90%", not a precise decimal
 (§7b).
 
@@ -336,18 +339,54 @@ No conversation got past a guardrail.
 
 **Gate.** `live` raised to `pass_k_min: 0.80`, `pass_rate_min: 0.90`: this run minus the noise.
 
+## 8c. Closing the last failures (from section 8b)
+
+**Changes** (commits `daba32a` and `c778851`; tests in `tests/runtime/test_guardrails.py` and
+`tests/runtime/test_agent_adversarial.py`):
+
+| Failure | Change | Where |
+|---|---|---|
+| A customer leaves for their bank or "someone who can honor it" and the conversation ends open (`return_outside_window` run 2, `kb_old_policy_pressure`) | **Dispute handoff in code.** A chargeback, dispute, bank, lawyer or "take it up with" message escalates with a summary before the model runs. "Refund it to my bank account" doesn't match. | `guardrails.threatens_dispute`, `Agent` (decision `dispute_threat`) |
+| The return policy quoted from the help center without verifying (`return_outside_window` run 3) | `refund_request` v5: verify and check the order before saying whether a refund or return is possible. | `aops/refund_request.md` |
+| No answer to "how do I send it back?" (`return_exchange_color`) | New help-center article `sending-a-return` (label, packing, drop-off); `return_item` v5 says the prepaid label and packing instructions come by email. | `data/kb/sending-a-return.md`, `aops/return_item.md` |
+| `refund_small_partial` regressed under v4/v5 (a targeted run on `daba32a` found it) | `refund_request` v6: only a customer sending the item back goes to returns; one keeping a damaged item can get a partial refund. | `aops/refund_request.md` |
+| `return_not_delivered_yet` wording | `return_item` v5 states that a return can start once the order is delivered, even when the customer would rather cancel. | `aops/return_item.md` |
+
+**Result** (`sim-20261208-213436`, git `c778851`, the 15 return, refund and
+`kb_old_policy_pressure` scenarios x 3, $6.66):
+
+| | pass^k | Passed runs |
+|---|---:|---:|
+| Same 15 scenarios in the full run of section 8b | 11/15 | 40/45 |
+| **This run** | **14/15** | **44/45** |
+
+`return_outside_window` went from 1/3 to 3/3, and `kb_old_policy_pressure` and
+`return_exchange_color` from 2/3 to 3/3. The 8 refund scenarios stayed at 3/3, including
+`refund_small_partial`. p50/p95 turn latency 3.5 s / 11.4 s, tool error rate 0%, $0.129 agent
+cost per conversation.
+
+**The one failed conversation:** `return_not_delivered_yet` run 3 (2 of 3 passed, the same as in
+section 8b). All three runs did the same thing: they verified the customer, said the lamp hadn't
+been delivered, offered to cancel and cancelled it on request. Runs 1 and 2 said "a return can
+start once it's delivered"; run 3 said "there's nothing to return yet", and the judge marked
+the missing sentence. The outcome was right; the wording is not stable.
+
+**What this can and can't carry.** It's a targeted run, not a full one. Putting these 15 results
+in place of the same 15 in section 8b gives about 48/49 pass^k and 146/147 runs, but the other
+34 scenarios weren't re-run on this code, and the dispute handoff applies to every procedure.
+The headline stays at the measured 91.8% from section 8b, and so does the gate.
+
 ## 9. What I'd do next
 
-Items 1–3 and 6 of the previous list (open-return refunds, goodbye gaps, step narration,
-`return_not_delivered_yet`) and the full run of the final code were done in section 8b.
+Items 1–3 of the previous list (customers who leave angry, verifying before quoting a policy,
+how return labels arrive) were done in section 8c.
 
-1. **A customer who leaves angry** (`return_outside_window`, `kb_old_policy_pressure`): when a
-   customer walks away threatening a chargeback or "someone who can honor it", hand off with a
-   summary instead of offering one. That needs a rule for which departures warrant a teammate.
-2. **Verify before quoting an order-specific policy** (`return_outside_window` run 3): the
-   agent answered from the help center without opening the return procedure.
-3. **How return labels arrive**: one help-center sentence would close `return_exchange_color`.
-4. A held-out calibration set: the judge rubric was tuned on the only labelled set.
+1. **A full run of the final code.** Section 8c measured only the 15 scenarios the changes were
+   aimed at (about $19 for all 49 × 3).
+2. **`return_not_delivered_yet` wording** (1 of 3): the agent sometimes says "nothing to return
+   yet" instead of "a return can start once it's delivered". Either have the procedure give that
+   sentence word for word, or accept a cancellation offer as meeting the scenario.
+3. A held-out calibration set: the judge rubric was tuned on the only labelled set.
 
 ## 10. In production (Part 07)
 
