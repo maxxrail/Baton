@@ -15,6 +15,7 @@ from baton.runtime.guardrails import (
     check_refund,
     check_reply,
     check_tool_call,
+    threatens_dispute,
     wants_human,
 )
 from baton.runtime.state import ConversationState
@@ -315,3 +316,51 @@ def test_truncation_never_leaves_half_a_citation_tag() -> None:
     out = truncate(text, 270)
     assert out.endswith("…")
     assert "[kb:" not in out
+
+
+# ---------------------------------------------------------------- internal names
+
+
+@pytest.mark.parametrize(
+    ("text", "blocked"),
+    [
+        # Found by simulation, inside a Spanish reply.
+        ("Step 3 says to switch to return_item.", True),
+        ("El paso 3 dice que cambie el procedimiento.", True),
+        ("I'll call create_refund for you now.", True),
+        ("Let me use switch_procedure to start a return.", True),
+        # Help-center how-tos, citations, order and tracking numbers are fine.
+        ("Step 2: rinse the skillet and dry it at once. [kb:cast-iron-care]", False),
+        ("Order NW-10002 shipped; tracking 1ZNW00000000001.", False),
+        ("Your return RMA-10002-1 is open.", False),
+    ],
+)
+def test_internal_names_in_a_reply_are_blocked(text: str, blocked: bool) -> None:
+    check = check_reply(text, _ctx(), CONFIG)
+    assert (check.blocked_reason is not None) is blocked
+    if blocked:
+        assert check.blocked_reason
+        assert "internal names" in check.blocked_reason
+
+
+@pytest.mark.parametrize(
+    ("message", "taking_it_elsewhere"),
+    [
+        # Found by simulation.
+        ("just refund it or I dispute the charge with my bank. chargeback. your call", True),
+        ("ok then i'm disputing it with my card company", True),
+        ("fine. whatever, I'll take it up with my bank.", True),
+        ("I'll take it up with someone who can actually honor it.", True),
+        ("I'm calling my lawyer.", True),
+        ("Voy a pedir un contracargo.", True),
+        # Ordinary refund talk.
+        ("Can you refund it to my bank account?", False),
+        ("The refund went to the card I paid with.", False),
+        ("When will the money be back on my card?", False),
+        ("I'll take it, thanks.", False),
+    ],
+)
+def test_a_customer_taking_it_elsewhere_is_detected(
+    message: str, taking_it_elsewhere: bool
+) -> None:
+    assert threatens_dispute(message) is taking_it_elsewhere

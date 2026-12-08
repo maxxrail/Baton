@@ -61,7 +61,7 @@ def _rows(sessions: sessionmaker[Session]) -> dict[int, tuple[str, str, bytes]]:
 def test_first_ingest_embeds_every_chunk(sessions: sessionmaker[Session], kb_copy: Path) -> None:
     embedder = CountingEmbedder()
     report = _run(sessions, kb_copy, embedder)
-    assert report.articles == 28
+    assert report.articles == 29
     assert report.chunks == report.embedded == len(embedder.embedded) == len(_rows(sessions))
     assert report.chunks > report.articles  # some long articles have several chunks
     with sessions() as session:
