@@ -126,6 +126,13 @@ class Router:
             # lets the current message win ties when the customer changes topic.
             earlier = self._scores(previous[-1])
             scores = {k: max(v, HISTORY_DISCOUNT * earlier[k]) for k, v in scores.items()}
+        asked = [_text_of(m) for m in history if m.role == "assistant"]
+        if asked:
+            # "Yes, please check on that" can answer the agent's own question ("Next is the
+            # address change on NW-10110. Want me to check it?"), so that's scored too. A
+            # simulation found the router without `change_address` among its candidates there.
+            question = self._scores(asked[-1])
+            scores = {k: max(v, HISTORY_DISCOUNT * question[k]) for k, v in scores.items()}
         ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
         chosen = [Candidate(aop_id=k, score=round(v, 4)) for k, v in ranked[: self.top_k]]
         if self.fallback_aop_id and all(c.aop_id != self.fallback_aop_id for c in chosen):

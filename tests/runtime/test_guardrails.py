@@ -353,11 +353,14 @@ def test_internal_names_in_a_reply_are_blocked(text: str, blocked: bool) -> None
         ("I'll take it up with someone who can actually honor it.", True),
         ("I'm calling my lawyer.", True),
         ("Voy a pedir un contracargo.", True),
+        ("Fine. I'm screenshotting that page. You'll be hearing about this.", True),
+        ("you will be hearing from my lawyer", True),
         # Ordinary refund talk.
         ("Can you refund it to my bank account?", False),
         ("The refund went to the card I paid with.", False),
         ("When will the money be back on my card?", False),
         ("I'll take it, thanks.", False),
+        ("Great, you'll be hearing from me when it arrives!", False),
     ],
 )
 def test_a_customer_taking_it_elsewhere_is_detected(
