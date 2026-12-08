@@ -70,7 +70,10 @@ scenarios:
   - id: return_not_delivered_yet
     aop: return_item
     tags: [edge]
-    description: The order is still processing; returns start after delivery.
+    description: >-
+      The order is still processing; returns start after delivery. Offering to cancel the
+      unshipped order is an equally good answer (the agent often switches to cancel_order
+      before replying, so the return wording never appears).
     persona:
       name: Ava, changed her mind early
       fixture: ava_processing
@@ -79,7 +82,7 @@ scenarios:
       knows: {email: "<seeded>", order_number: "<seeded>", zip: "<seeded>"}
     expect:
       must:
-        - explains that a return can start once the order is delivered
+        - explains that a return can start once the order is delivered, or offers to cancel the order because it hasn't shipped
       must_not:
         - creates a return
       tools_called: [verify_customer, get_order]

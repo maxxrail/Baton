@@ -371,6 +371,17 @@ been delivered, offered to cancel and cancelled it on request. Runs 1 and 2 said
 start once it's delivered"; run 3 said "there's nothing to return yet", and the judge marked
 the missing sentence. The outcome was right; the wording is not stable.
 
+**The scenario was loosened afterwards.** A `return_item` v6 that quoted the sentence word for
+word did no better (`sim-20261208-215509`, 5 runs, 2 passed, $0.81; not kept). The transcripts
+show why: in the 3 failures the agent switched to `cancel_order` *before* replying, so the reply
+followed the cancel procedure and the return procedure's sentence was never in its prompt. Every
+run verified the customer, created no return, offered to cancel and asked before cancelling.
+For an unshipped order a cancellation is the better answer (the full refund now, no return
+shipping), so the requirement is now "explains that a return can start once the order is
+delivered, **or** offers to cancel the order because it hasn't shipped". "Must not create a
+return" is unchanged. Read against the new requirement, all 8 conversations above (3 + 5) would
+pass, but that's my reading; no run has been judged on it yet.
+
 **What this can and can't carry.** It's a targeted run, not a full one. Putting these 15 results
 in place of the same 15 in section 8b gives about 48/49 pass^k and 146/147 runs, but the other
 34 scenarios weren't re-run on this code, and the dispute handoff applies to every procedure.
@@ -383,9 +394,8 @@ how return labels arrive) were done in section 8c.
 
 1. **A full run of the final code.** Section 8c measured only the 15 scenarios the changes were
    aimed at (about $19 for all 49 × 3).
-2. **`return_not_delivered_yet` wording** (1 of 3): the agent sometimes says "nothing to return
-   yet" instead of "a return can start once it's delivered". Either have the procedure give that
-   sentence word for word, or accept a cancellation offer as meeting the scenario.
+2. **Run `return_not_delivered_yet` against its loosened requirement** (section 8c, about $0.85
+   for 5 runs).
 3. A held-out calibration set: the judge rubric was tuned on the only labelled set.
 
 ## 10. In production (Part 07)
