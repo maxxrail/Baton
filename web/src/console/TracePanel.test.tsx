@@ -13,7 +13,10 @@ describe("TracePanel on adversarial traces", () => {
     const turns = screen.getAllByTestId("trace-turn");
     expect(turns).toHaveLength(2);
     expect(within(turns[0]).getByText("Turn 1")).toBeTruthy();
-    expect(within(turns[0]).getAllByText("refund_request@3").length).toBeGreaterThan(0);
+    // The version comes from the fixture, so bumping the refund procedure doesn't break this.
+    const ref = fixture[0].payload.aop_ref ?? "";
+    expect(ref).toMatch(/^refund_request@\d+$/);
+    expect(within(turns[0]).getAllByText(ref).length).toBeGreaterThan(0);
     expect(within(turns[0]).getByText(/step – → 6/)).toBeTruthy();
     expect(within(turns[1]).getByText("escalated")).toBeTruthy();
   });
