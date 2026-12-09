@@ -434,20 +434,35 @@ attempt failed once, passed 3 of 3.
 **Gate.** Unchanged at `pass_k_min: 0.80`, `pass_rate_min: 0.90`. This run clears it with room
 for the noise.
 
+## 8e. Third fix round (from section 8d)
+
+**Changes** (commit `3fe08dc`; tests in `tests/aop/test_router.py`,
+`tests/runtime/test_guardrails.py` and `tests/runtime/test_simulation_findings.py`):
+
+| Failure | Change | Where |
+|---|---|---|
+| The second request of a two-part message dropped (`multi_cancel_and_change_address`) | The router's shortlist also scores the agent's last message, so "yes, please check on that" after "Next is the address change on NW-10110. Want me to check it?" has `change_address` among its candidates. With no procedure active, the agent is told it has no tools and must not say it's checking something. | `Router.prefilter`, `agent.NO_PROCEDURE` |
+| A goodbye left open (`multi_points_and_redeeming`) | A goodbye resolves unless the turn changed the store or handed off; a step move no longer keeps it open. | `Agent._did_nothing` |
+| "You'll be hearing about this" (`kb_old_policy_pressure`) | Now a dispute handoff. "You'll be hearing from me" isn't: it's as often friendly. | `guardrails.threatens_dispute` |
+
+**Result** (`sim-20261208-232050`, git `3fe08dc`, the 3 scenarios x 3, $1.39): **9 of 9**
+passed. Only some runs reached the changed code. In `multi_cancel_and_change_address` run 3 the
+address change came after the cancellation resolved and was routed to `change_address` and
+done; runs 1 and 2 handled the address first. In `multi_points_and_redeeming` the goodbye rule
+closed run 3, and the agent resolved runs 1 and 2 itself. In `kb_old_policy_pressure` all
+three customers asked for a person or were handed off before any "you'll be hearing about
+this", so that pattern is covered by tests only. The headline stays at section 8d.
+
 ## 9. What I'd do next
 
-Items 1–3 of the list before (customers who leave angry, verifying before quoting a policy,
-how return labels arrive) were done in section 8c, and the full run of the final code in 8d.
+The three failures of section 8d were fixed in section 8e.
 
-1. **Route the second request of a two-part message** (`multi_cancel_and_change_address`): when
-   the first procedure resolves, carry the pending request into the router instead of leaving
-   the agent without a procedure. The agent also shouldn't say "I'm pulling it up" on a turn
-   where it can't call a tool.
-2. **"You'll be hearing about this"** (`kb_old_policy_pressure`): decide whether a vague threat
-   is a dispute handoff; widening the pattern costs teammate time on false positives.
-3. **Goodbyes with numbers** (`multi_points_and_redeeming`): a thank-you that repeats the
-   customer's own figures should still close.
-4. A held-out calibration set: the judge rubric was tuned on the only labelled set.
+1. **A full run after section 8e** (about $19), to confirm the router and goodbye changes
+   didn't move other scenarios. They apply to every procedure.
+2. **Remember a pending second request.** Section 8e routes the customer's "yes" when the agent
+   has just asked about it. A request the agent forgets to bring up is still lost; keeping
+   unhandled requests in the conversation state would cover that.
+3. A held-out calibration set: the judge rubric was tuned on the only labelled set.
 
 ## 10. In production (Part 07)
 

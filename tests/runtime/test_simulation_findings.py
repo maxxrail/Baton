@@ -222,6 +222,32 @@ def test_a_goodbye_resolves_even_if_the_model_searched_the_help_center(
     assert ("closing", "allow") in decisions(traces_of(sessions, cid)[-1])
 
 
+def test_a_goodbye_resolves_even_if_the_model_moved_a_step(
+    agent: Agent, llm: ScriptedLLM, sessions: sessionmaker[Session]
+) -> None:
+    """Found by simulation: on "That's really helpful, thanks! ... I don't need a teammate right
+    now." the model moved a step without RESOLVE, and the step move kept the conversation open
+    after the customer had gone. Only a store change or a handoff should."""
+    cid = agent.start_conversation("web")
+    llm.route_to = "general_question"
+    llm.push(say("You can redeem points in blocks of 100 at checkout."))
+    agent.handle_turn(cid, "how do I redeem my points?")
+    llm.push(call(advance(2)), say("Glad that helped! Enjoy the discount."))
+    reply = agent.handle_turn(cid, "That's really helpful, thanks! I don't need a teammate.")
+
+    assert reply.status == "resolved"
+    assert state_of(sessions, cid).aop_id is None
+    assert ("closing", "allow") in decisions(traces_of(sessions, cid)[-1])
+
+
+def test_only_a_store_change_or_a_handoff_keeps_a_goodbye_open() -> None:
+    """A write or a handoff on a "thanks" turn means the model acted on it; a step move doesn't."""
+    did_nothing = Agent._did_nothing
+    assert did_nothing(SimpleNamespace(escalation=None, writes=0, progress=True))  # type: ignore[arg-type]
+    assert not did_nothing(SimpleNamespace(escalation=None, writes=1, progress=True))  # type: ignore[arg-type]
+    assert not did_nothing(SimpleNamespace(escalation="asked", writes=0, progress=False))  # type: ignore[arg-type]
+
+
 def test_a_remark_after_a_resolution_keeps_it_resolved(
     agent: Agent, llm: ScriptedLLM, sessions: sessionmaker[Session]
 ) -> None:

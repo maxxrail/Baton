@@ -84,6 +84,26 @@ def test_prefilter_uses_the_previous_customer_turn(bundle: AOPBundle) -> None:
     assert router.prefilter("yes, that one", history)[0].aop_id == "manage_subscription"
 
 
+def test_prefilter_uses_the_agents_last_question(bundle: AOPBundle) -> None:
+    """Found by simulation: after a cancellation the agent asked "Next is the address change on
+    NW-10110. Do you want me to check whether it can still be updated?", and the customer's
+    "yes" was routed without `change_address` among the candidates."""
+    router = Router(bundle, FakeLLM())
+    history = [
+        Msg(role="user", content="Yes, please cancel NW-10049."),
+        Msg(
+            role="assistant",
+            content=(
+                "Order NW-10049 is cancelled. Next is the address change on NW-10110. Do you "
+                "want me to check whether the shipping address can still be updated?"
+            ),
+        ),
+    ]
+    message = "Yes, please check on that and update it if it's still possible."
+    assert "change_address" not in [c.aop_id for c in router.prefilter(message, history[:1])]
+    assert "change_address" in [c.aop_id for c in router.prefilter(message, history)]
+
+
 def test_common_trigger_words_are_ignored(bundle: AOPBundle) -> None:
     router = Router(bundle, FakeLLM())
     assert {"customer", "the"} <= router.common_tokens

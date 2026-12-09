@@ -280,6 +280,9 @@ _DISPUTE = re.compile(
     r"(?!\s*(?:card|account|transfer|details|statement))"
     r"|\btake\s+(?:it|this|that)\s+up\s+with\b"
     r"|\b(?:lawyer|attorney|small\s+claims|better\s+business\s+bureau)\b"
+    # A simulated customer left on "You'll be hearing about this." and nobody followed up.
+    # Not "from me": that's as often friendly ("you'll be hearing from me when it arrives").
+    r"|\byou(?:'?ll|\s+will)\s+be\s+hearing\s+about\s+(?:this|it)\b"
     # Spanish and French.
     r"|\bcontracargo|\bfaire\s+opposition\b",
     re.IGNORECASE,

@@ -196,7 +196,9 @@ TURN_LIMIT_REPLY = register(
 )
 NO_PROCEDURE = (
     "## Current procedure\nNone yet. Greet the customer briefly and ask what they need help "
-    "with. Don't answer questions about orders or accounts until a procedure is active."
+    "with. Don't answer questions about orders or accounts until a procedure is active. You "
+    "have no tools on this turn, so never say you're checking, pulling up or looking into "
+    "something; ask the customer what they'd like done instead."
 )
 DRAFT_KEPT_NOTE = (
     "[system] The text you wrote with those tool calls will be sent to the customer. Don't "
@@ -717,9 +719,11 @@ class Agent:
 
     @staticmethod
     def _did_nothing(turn: _Turn) -> bool:
-        """No handoff, no store change and no step moved. Read-only lookups and help-center
-        searches don't count: the model sometimes searches on "thanks, good to know"."""
-        return turn.escalation is None and turn.writes == 0 and not turn.progress
+        """No handoff and no store change. Read-only lookups, help-center searches and step
+        moves don't count: the model sometimes searches on "thanks, good to know", and a
+        simulation found it moving a step on "that's helpful, thanks!", which left the
+        conversation open after the customer had gone."""
+        return turn.escalation is None and turn.writes == 0
 
     @classmethod
     def _is_goodbye(cls, turn: _Turn) -> bool:
